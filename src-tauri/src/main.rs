@@ -18,6 +18,21 @@ struct ExtraExample {
     example_translation: String,
 }
 
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct VerbConjugation {
+    present: Vec<String>,
+    future: Vec<String>,
+    imperatives: Vec<String>,
+    pasts: Vec<String>,
+}
+
+#[derive(Default)]
+struct VerbDetails {
+    example: Option<(String, String)>,
+    conjugation: Option<VerbConjugation>,
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Card {
@@ -38,6 +53,10 @@ struct Card {
     aspect_example: String,
     #[serde(default)]
     aspect_example_translation: String,
+    #[serde(default)]
+    conjugation: Option<VerbConjugation>,
+    #[serde(default)]
+    aspect_conjugation: Option<VerbConjugation>,
     #[serde(default)]
     additional_examples: Vec<ExtraExample>,
 }
@@ -90,6 +109,10 @@ struct Enrichment {
     aspect_example: String,
     #[serde(default)]
     aspect_example_translation: String,
+    #[serde(default)]
+    conjugation: Option<VerbConjugation>,
+    #[serde(default)]
+    aspect_conjugation: Option<VerbConjugation>,
     confidence: u8,
     status: String,
 }
@@ -556,6 +579,8 @@ async fn kaikki_enrichment(lookup: &str) -> Option<Enrichment> {
         example_translation: String::new(),
         aspect_example: String::new(),
         aspect_example_translation: String::new(),
+        conjugation: None,
+        aspect_conjugation: None,
         confidence: 68,
         status: "needs-review".to_owned(),
     })
@@ -669,40 +694,80 @@ fn direct_openrussian_example(word: &Value) -> Option<(String, String)> {
         })
 }
 
-async fn openrussian_example_for(lookup: &str) -> Option<(String, String)> {
-    let mut url = reqwest::Url::parse("https://en.openrussian.org/ru/").ok()?;
-    url.path_segments_mut().ok()?.push(lookup);
-    let response = Client::new().get(url).send().await.ok()?;
-    if !response.status().is_success() {
-        return tatoeba_example(lookup).await;
+fn openrussian_conjugation(word: &Value) -> Option<VerbConjugation> {
+    let verb = word.get("verb")?;
+    let forms = |name: &str| {
+        verb.get(name)
+            .and_then(Value::as_array)
+            .map(|forms| {
+                forms
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(openrussian_stress_to_unicode)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    };
+    let conjugation = VerbConjugation {
+        present: forms("present"),
+        future: forms("future"),
+        imperatives: forms("imperatives"),
+        pasts: forms("pasts"),
+    };
+    (!conjugation.present.is_empty()
+        || !conjugation.future.is_empty()
+        || !conjugation.imperatives.is_empty()
+        || !conjugation.pasts.is_empty())
+        .then_some(conjugation)
+}
+
+async fn openrussian_verb_details_for(lookup: &str) -> VerbDetails {
+    let fallback = || async { VerbDetails { example: tatoeba_example(lookup).await, ..Default::default() } };
+    let mut url = match reqwest::Url::parse("https://en.openrussian.org/ru/") {
+        Ok(url) => url,
+        Err(_) => return fallback().await,
+    };
+    if let Ok(mut segments) = url.path_segments_mut() {
+        segments.push(lookup);
+    } else {
+        return fallback().await;
     }
-    let page = response.text().await.ok()?;
+    let response = match Client::new().get(url).send().await {
+        Ok(response) if response.status().is_success() => response,
+        _ => return fallback().await,
+    };
+    let page = match response.text().await {
+        Ok(page) => page,
+        Err(_) => return fallback().await,
+    };
     let Some(raw_data) = page
         .split_once("<script id=\"__NEXT_DATA__\" type=\"application/json\">")
         .and_then(|(_, tail)| tail.split_once("</script>").map(|(data, _)| data))
     else {
-        return tatoeba_example(lookup).await;
+        return fallback().await;
     };
     let Ok(data) = serde_json::from_str::<Value>(raw_data) else {
-        return tatoeba_example(lookup).await;
+        return fallback().await;
     };
     let Some(words) = data
         .pointer("/props/pageProps/info/words")
         .and_then(Value::as_array)
     else {
-        return tatoeba_example(lookup).await;
+        return fallback().await;
     };
     let Some(word) = words
         .iter()
         .find(|word| word.get("bare").and_then(Value::as_str) == Some(lookup))
         .or_else(|| words.first())
     else {
-        return tatoeba_example(lookup).await;
+        return fallback().await;
     };
-    if let Some(example) = direct_openrussian_example(word) {
-        Some(example)
-    } else {
-        tatoeba_example(lookup).await
+    VerbDetails {
+        example: match direct_openrussian_example(word) {
+            Some(example) => Some(example),
+            None => tatoeba_example(lookup).await,
+        },
+        conjugation: openrussian_conjugation(word),
     }
 }
 
@@ -727,7 +792,9 @@ async fn enrich_openrussian(app: AppHandle, term: String) -> Result<Option<Enric
                 && !entry.example_translation.is_empty()
                 && (entry.aspect.is_empty()
                     || (!entry.aspect_example.is_empty()
-                        && !entry.aspect_example_translation.is_empty()))
+                        && !entry.aspect_example_translation.is_empty()
+                        && entry.aspect_conjugation.is_some()))
+                && (!entry.part_of_speech.contains("verb") || entry.conjugation.is_some())
         })
     {
         return Ok(cached);
@@ -789,6 +856,7 @@ async fn enrich_openrussian(app: AppHandle, term: String) -> Result<Option<Enric
         }
     }
     let word_type = word.get("type").and_then(Value::as_str).unwrap_or_default();
+    let conjugation = (word_type == "verb").then(|| openrussian_conjugation(word)).flatten();
     let aspect_type = word
         .pointer("/verb/aspect")
         .and_then(Value::as_str)
@@ -804,11 +872,12 @@ async fn enrich_openrussian(app: AppHandle, term: String) -> Result<Option<Enric
         .and_then(Value::as_str)
         .map(strip_stress)
         .unwrap_or_default();
-    let (mut aspect_example, mut aspect_example_translation) = if partner_lookup.is_empty() {
-        (String::new(), String::new())
+    let partner_details = if partner_lookup.is_empty() {
+        VerbDetails::default()
     } else {
-        openrussian_example_for(&partner_lookup).await.unwrap_or_default()
+        openrussian_verb_details_for(&partner_lookup).await
     };
+    let (mut aspect_example, mut aspect_example_translation) = partner_details.example.unwrap_or_default();
     if aspect_example == example {
         aspect_example.clear();
         aspect_example_translation.clear();
@@ -839,6 +908,8 @@ async fn enrich_openrussian(app: AppHandle, term: String) -> Result<Option<Enric
         example_translation,
         aspect_example,
         aspect_example_translation,
+        conjugation,
+        aspect_conjugation: partner_details.conjugation,
         confidence: if word_type == "verb" && aspect_type.is_empty() {
             80
         } else {
@@ -934,6 +1005,54 @@ fn examples_for_anki(
     (examples.join("<br><br>"), translations.join("<br><br>"))
 }
 
+fn html_escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+fn conjugation_html(conjugation: Option<&VerbConjugation>) -> String {
+    let Some(conjugation) = conjugation else {
+        return String::new();
+    };
+    let form = |forms: &[String], index: usize| {
+        html_escape(forms.get(index).map(String::as_str).unwrap_or("—"))
+    };
+    let persons = ["я", "ты", "он / она / оно", "мы", "вы", "они"];
+    let persons = persons
+        .iter()
+        .enumerate()
+        .map(|(index, person)| {
+            format!(
+                "<tr><th>{}</th><td>{}</td><td>{}</td></tr>",
+                person,
+                form(&conjugation.present, index),
+                form(&conjugation.future, index)
+            )
+        })
+        .collect::<String>();
+    let imperatives = ["ты", "вы"]
+        .iter()
+        .enumerate()
+        .map(|(index, person)| {
+            format!("<tr><th>{}</th><td>{}</td></tr>", person, form(&conjugation.imperatives, index))
+        })
+        .collect::<String>();
+    let pasts = ["masculine", "feminine", "neuter", "plural"]
+        .iter()
+        .enumerate()
+        .map(|(index, label)| {
+            format!("<tr><th>{}</th><td>{}</td></tr>", label, form(&conjugation.pasts, index))
+        })
+        .collect::<String>();
+    format!(
+        "<style>.conjugation{{border-top:1px solid #e3e8e1;color:#536158;font-size:12px;margin-top:20px;padding-top:13px;text-align:left}}.conjugation summary{{color:#587265;cursor:pointer;font:11px ui-monospace,monospace;letter-spacing:.06em;text-transform:uppercase}}.conjugation-grid{{display:grid;gap:10px;grid-template-columns:minmax(210px,1fr) minmax(100px,.55fr) minmax(120px,.65fr);margin-top:10px}}.conjugation table{{border-collapse:collapse;width:100%}}.conjugation caption{{color:#758078;font:10px ui-monospace,monospace;margin-bottom:4px;text-align:left}}.conjugation th,.conjugation td{{border-top:1px solid #edf0eb;padding:4px 5px;text-align:left}}.conjugation th{{color:#758078;font-weight:500}}@media(max-width:520px){{.conjugation-grid{{grid-template-columns:1fr}}}}</style><details class=conjugation><summary>Conjugation</summary><div class=conjugation-grid><table><caption>Present / future</caption><thead><tr><th></th><th>Present</th><th>Future</th></tr></thead><tbody>{persons}</tbody></table><table><caption>Imperative</caption><tbody>{imperatives}</tbody></table><table><caption>Past</caption><tbody>{pasts}</tbody></table></div></details>"
+    )
+}
+
 fn anki_note(
     card: &Card,
     deck_name: &str,
@@ -945,6 +1064,7 @@ fn anki_note(
     image: &str,
     example: &str,
     example_translation: &str,
+    conjugation: Option<&VerbConjugation>,
     include_additional_examples: bool,
     id_suffix: &str,
 ) -> Value {
@@ -970,6 +1090,7 @@ fn anki_note(
             "AspectPair": aspect_pair,
             "Example": examples,
             "ExampleTranslation": example_translations,
+            "Conjugation": conjugation_html(conjugation),
             "Audio": audio,
             "Image": image,
             "Source": "Card Forge",
@@ -1334,6 +1455,11 @@ async fn ensure_card_forge_model() -> Result<(), String> {
         .map(|names| names.iter().any(|name| name.as_str() == Some(MODEL_NAME)))
         .unwrap_or(false);
     if already_exists {
+        let _ = anki(
+            "modelFieldAdd",
+            json!({ "modelName": MODEL_NAME, "fieldName": "Conjugation" }),
+        )
+        .await;
         let _ = anki("updateModelStyling", json!({
             "model": {
                 "name": MODEL_NAME,
@@ -1346,7 +1472,7 @@ async fn ensure_card_forge_model() -> Result<(), String> {
                 "templates": {
                     "Vocabulary": {
                         "Front": "<main class=card>{{#Image}}<div class=image>{{Image}}</div>{{/Image}}<div class=term>{{Term}}</div>{{#Aspect}}<div class=\"own-aspect {{AspectClass}}\">{{Aspect}} verb</div>{{/Aspect}}{{#Audio}}<div class=audio>{{Audio}}</div>{{/Audio}}<div class=meta>{{PartOfSpeech}}</div></main>",
-                        "Back": "<main class=card>{{#Image}}<div class=image>{{Image}}</div>{{/Image}}<div class=term>{{Term}}</div>{{#Aspect}}<div class=\"own-aspect {{AspectClass}}\">{{Aspect}} verb</div>{{/Aspect}}{{#Audio}}<div class=audio>{{Audio}}</div>{{/Audio}}<div class=meta>{{PartOfSpeech}}</div><hr id=answer><div class=translation>{{Translation}}</div>{{#CasePrompt}}<div class=case>{{CasePrompt}}</div>{{/CasePrompt}}{{#AspectPair}}<div class=\"partner {{AspectClass}}\"><span>{{AspectPair}}</span> partner verb</div>{{/AspectPair}}<div class=example>{{Example}}</div><div class=example-translation>{{ExampleTranslation}}</div>{{#Source}}<div class=source>{{Source}}</div>{{/Source}}</main>"
+                        "Back": "<main class=card>{{#Image}}<div class=image>{{Image}}</div>{{/Image}}<div class=term>{{Term}}</div>{{#Aspect}}<div class=\"own-aspect {{AspectClass}}\">{{Aspect}} verb</div>{{/Aspect}}{{#Audio}}<div class=audio>{{Audio}}</div>{{/Audio}}<div class=meta>{{PartOfSpeech}}</div><hr id=answer><div class=translation>{{Translation}}</div>{{#CasePrompt}}<div class=case>{{CasePrompt}}</div>{{/CasePrompt}}{{#AspectPair}}<div class=\"partner {{AspectClass}}\"><span>{{AspectPair}}</span> partner verb</div>{{/AspectPair}}<div class=example>{{Example}}</div><div class=example-translation>{{ExampleTranslation}}</div>{{#Conjugation}}{{Conjugation}}{{/Conjugation}}{{#Source}}<div class=source>{{Source}}</div>{{/Source}}</main>"
                     }
                 }
             }
@@ -1358,12 +1484,12 @@ async fn ensure_card_forge_model() -> Result<(), String> {
         "modelName": MODEL_NAME,
         "inOrderFields": [
             "Term", "Translation", "PartOfSpeech", "CasePrompt", "Aspect", "AspectClass", "AspectPair",
-            "Example", "ExampleTranslation", "Audio", "Image", "Source", "CardId"
+            "Example", "ExampleTranslation", "Conjugation", "Audio", "Image", "Source", "CardId"
         ],
         "cardTemplates": [{
             "Name": "Vocabulary",
             "Front": "<main class=card>{{#Image}}<div class=image>{{Image}}</div>{{/Image}}<div class=term>{{Term}}</div>{{#Aspect}}<div class=\"own-aspect {{AspectClass}}\">{{Aspect}} verb</div>{{/Aspect}}{{#Audio}}<div class=audio>{{Audio}}</div>{{/Audio}}<div class=meta>{{PartOfSpeech}}</div></main>",
-            "Back": "<main class=card>{{#Image}}<div class=image>{{Image}}</div>{{/Image}}<div class=term>{{Term}}</div>{{#Aspect}}<div class=\"own-aspect {{AspectClass}}\">{{Aspect}} verb</div>{{/Aspect}}{{#Audio}}<div class=audio>{{Audio}}</div>{{/Audio}}<div class=meta>{{PartOfSpeech}}</div><hr id=answer><div class=translation>{{Translation}}</div>{{#CasePrompt}}<div class=case>{{CasePrompt}}</div>{{/CasePrompt}}{{#AspectPair}}<div class=\"partner {{AspectClass}}\"><span>{{AspectPair}}</span> partner verb</div>{{/AspectPair}}<div class=example>{{Example}}</div><div class=example-translation>{{ExampleTranslation}}</div>{{#Source}}<div class=source>{{Source}}</div>{{/Source}}</main>"
+            "Back": "<main class=card>{{#Image}}<div class=image>{{Image}}</div>{{/Image}}<div class=term>{{Term}}</div>{{#Aspect}}<div class=\"own-aspect {{AspectClass}}\">{{Aspect}} verb</div>{{/Aspect}}{{#Audio}}<div class=audio>{{Audio}}</div>{{/Audio}}<div class=meta>{{PartOfSpeech}}</div><hr id=answer><div class=translation>{{Translation}}</div>{{#CasePrompt}}<div class=case>{{CasePrompt}}</div>{{/CasePrompt}}{{#AspectPair}}<div class=\"partner {{AspectClass}}\"><span>{{AspectPair}}</span> partner verb</div>{{/AspectPair}}<div class=example>{{Example}}</div><div class=example-translation>{{ExampleTranslation}}</div>{{#Conjugation}}{{Conjugation}}{{/Conjugation}}{{#Source}}<div class=source>{{Source}}</div>{{/Source}}</main>"
         }],
         "css": "body { background: #e8ece6 !important; color: #20352a !important; margin: 0; } .card { box-sizing: border-box; max-width: 640px; min-height: 280px; margin: 32px auto; padding: 40px 34px; border-radius: 16px; background: #fff; box-shadow: 0 8px 28px rgba(36, 48, 42, .13); color: #20352a; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; font-size: 20px; line-height: 1.45; text-align: center; } .term { font-size: 34px; font-weight: 700; margin: 14px 0 4px; } .own-aspect { font-family: ui-monospace, monospace; font-size: 11px; margin-bottom: 10px; } .own-aspect.imperfective, .partner.perfective { color: #b43c43; } .own-aspect.perfective, .partner.imperfective { color: #2669b5; } .own-aspect.both { color: #79538f; } .meta, .source { color: #718078; font-size: 13px; } .translation { font-size: 25px; font-weight: 600; margin: 16px 0; } .case { color: #62736a; font-size: 14px; margin-bottom: 12px; } .partner { border-top: 1px solid #edf0ed; font-size: 16px; margin: 16px auto 0; padding-top: 13px; width: fit-content; } .partner span { font-weight: 600; } .example { margin-top: 20px; } .example-translation { color: #6e7771; font-size: 16px; margin-top: 6px; } .image { align-items: center; display: flex; height: 200px; justify-content: center; margin: 0 auto 12px; width: 260px; } .image img { border-radius: 10px; height: 200px; object-fit: contain; width: 260px; } #answer { border: 0; border-top: 1px solid #dce3dd; margin-top: 22px; }"
     })).await?;
@@ -1410,6 +1536,7 @@ async fn send_to_anki(
                 &image,
                 &card.example,
                 &card.example_translation,
+                card.conjugation.as_ref(),
                 true,
                 "::primary",
             ));
@@ -1424,6 +1551,7 @@ async fn send_to_anki(
                 &image,
                 &card.aspect_example,
                 &card.aspect_example_translation,
+                card.aspect_conjugation.as_ref(),
                 false,
                 "::partner",
             ));
@@ -1454,6 +1582,7 @@ async fn send_to_anki(
                 &image,
                 &card.example,
                 &card.example_translation,
+                card.conjugation.as_ref(),
                 true,
                 "",
             ));
@@ -1519,6 +1648,22 @@ mod tests {
                 "He blew up the bridge.".to_string()
             ))
         );
+    }
+
+    #[test]
+    fn reads_openrussian_verb_conjugation_with_stress() {
+        let word = json!({
+            "verb": {
+                "present": ["-", "-", "-", "-", "-", "-"],
+                "future": ["пога'шу", "пога'сишь", "пога'сят"],
+                "imperatives": ["погаси'", "погаси'те"],
+                "pasts": ["погаси'л", "погаси'ла", "погаси'ло", "погаси'ли"]
+            }
+        });
+        let conjugation = openrussian_conjugation(&word).expect("verb forms");
+        assert_eq!(conjugation.future[0], "пога́шу");
+        assert_eq!(conjugation.imperatives[1], "погаси́те");
+        assert_eq!(conjugation.pasts[3], "погаси́ли");
     }
 
     #[test]

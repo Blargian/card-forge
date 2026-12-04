@@ -4,7 +4,8 @@ type Status = "ready" | "needs-review" | "draft";
 type Filter = "high-confidence" | "accepted" | "needs-review" | "history";
 type EntryKind = "word" | "fixed-phrase" | "collocation";
 type ExtraExample = { example: string; exampleTranslation: string };
-type Enrichment = Pick<Card, "term" | "translation" | "partOfSpeech" | "casePrompt" | "aspect" | "aspectType" | "audioUrl" | "aspectAudioUrl" | "example" | "exampleTranslation" | "aspectExample" | "aspectExampleTranslation" | "confidence" | "status">;
+type VerbConjugation = { present: string[]; future: string[]; imperatives: string[]; pasts: string[] };
+type Enrichment = Pick<Card, "term" | "translation" | "partOfSpeech" | "casePrompt" | "aspect" | "aspectType" | "audioUrl" | "aspectAudioUrl" | "example" | "exampleTranslation" | "aspectExample" | "aspectExampleTranslation" | "conjugation" | "aspectConjugation" | "confidence" | "status">;
 type Card = {
   id: string;
   term: string;
@@ -26,6 +27,8 @@ type Card = {
   exampleTranslation: string;
   aspectExample?: string;
   aspectExampleTranslation?: string;
+  conjugation?: VerbConjugation;
+  aspectConjugation?: VerbConjugation;
   additionalExamples?: ExtraExample[];
   confidence: number;
   status: Status;
@@ -131,6 +134,19 @@ const isPhraseCard = (card: Card) => cardKind(card) !== "word";
 const entryKindLabel = (kind: EntryKind) => kind === "collocation" ? "collocation" : kind === "fixed-phrase" ? "fixed phrase" : "word";
 const isMacosSpeech = (url?: string) => url === "macos-tts://milena";
 const russianVowels = "аеёиоуыэюяАЕЁИОУЫЭЮЯ";
+
+function conjugationTable(conjugation?: VerbConjugation, className = "conjugation") {
+  if (!conjugation) return "";
+  const persons = ["я", "ты", "он / она / оно", "мы", "вы", "они"];
+  const rows = persons.map((person, index) => {
+    const present = conjugation.present[index] ?? "—";
+    const future = conjugation.future[index] ?? "—";
+    return `<tr><th>${person}</th><td>${esc(present)}</td><td>${esc(future)}</td></tr>`;
+  }).join("");
+  const imperative = ["ты", "вы"].map((person, index) => `<tr><th>${person}</th><td>${esc(conjugation.imperatives[index] ?? "—")}</td></tr>`).join("");
+  const past = ["masculine", "feminine", "neuter", "plural"].map((label, index) => `<tr><th>${label}</th><td>${esc(conjugation.pasts[index] ?? "—")}</td></tr>`).join("");
+  return `<details class="${className}"><summary>Conjugation</summary><div class="conjugation-grid"><table><caption>Present / future</caption><thead><tr><th></th><th>Present</th><th>Future</th></tr></thead><tbody>${rows}</tbody></table><table><caption>Imperative</caption><tbody>${imperative}</tbody></table><table><caption>Past</caption><tbody>${past}</tbody></table></div></details>`;
+}
 
 function inferredEntryKind(value: string): EntryKind {
   const entries = value.split("\n").map((entry) => entry.trim()).filter(Boolean);
@@ -254,9 +270,10 @@ function cardTemplate(card: Card) {
   const exampleField = `<label>Example</label><div class="field-row"><input data-id="${card.id}" data-field="example" value="${esc(card.example)}" />${copyButton("example", "Copy example sentence")}</div><small>${esc(card.exampleTranslation)}</small>`;
   const extraExamples = (card.additionalExamples ?? []).map((item, index) => `<div class="extra-example"><div class="extra-example-heading"><label>Example ${index + 2}</label><button class="remove-example" type="button" data-remove-example="${card.id}" data-example-index="${index}" aria-label="Remove example ${index + 2}">−</button></div><div class="field-row"><input data-extra-example="${card.id}" data-example-index="${index}" value="${esc(item.example)}" /><button class="copy-icon-button" type="button" data-copy-extra-example="${card.id}" data-example-index="${index}" data-copy-tooltip="Copy to clipboard" aria-label="Copy example ${index + 2}"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="11" height="11" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></button></div><small>${esc(item.exampleTranslation)}</small></div>`).join("");
   const exampleControls = `${extraExamples}<button class="add-example" type="button" data-add-example="${card.id}"><span>+</span> Add another example</button>`;
+  const conjugation = isVerb ? conjugationTable(card.conjugation) : "";
   const details = isPhraseCard(card)
     ? `<div><label>Meaning</label><input data-id="${card.id}" data-field="translation" value="${esc(card.translation)}" /></div><div class="wide">${exampleField}${exampleControls}</div>`
-    : `<div><label>Meaning</label><input data-id="${card.id}" data-field="translation" value="${esc(card.translation)}" /></div>${isVerb ? `<div><label>${hasBothAspects ? "Aspect" : "Aspect pair"}</label><input class="${needsReview(card) ? "uncertain" : ""}" data-id="${card.id}" data-field="aspect" value="${esc(hasBothAspects ? "imperfective & perfective · same form" : card.aspect)}" ${hasBothAspects ? "readonly" : ""} /></div><div><label>Verb case cue</label><input data-id="${card.id}" data-field="casePrompt" placeholder="кого? что? · accusative" value="${esc(card.casePrompt ?? "")}" /></div>` : ""}<div class="wide">${exampleField}${exampleControls}</div>`;
+    : `<div><label>Meaning</label><input data-id="${card.id}" data-field="translation" value="${esc(card.translation)}" /></div>${isVerb ? `<div><label>${hasBothAspects ? "Aspect" : "Aspect pair"}</label><input class="${needsReview(card) ? "uncertain" : ""}" data-id="${card.id}" data-field="aspect" value="${esc(hasBothAspects ? "imperfective & perfective · same form" : card.aspect)}" ${hasBothAspects ? "readonly" : ""} /></div><div><label>Verb case cue</label><input data-id="${card.id}" data-field="casePrompt" placeholder="кого? что? · accusative" value="${esc(card.casePrompt ?? "")}" /></div>` : ""}<div class="wide">${exampleField}${exampleControls}${conjugation}</div>`;
   const acceptControl = `<label class="switch card-approve"><input type="checkbox" data-approve="${card.id}" ${card.approved ? "checked" : ""}/><span></span> Accept</label>`;
   const actions = `${issues.length ? `<button class="card-info-button" type="button" data-card-info="${card.id}" aria-label="Show issue details for ${esc(card.term)}">i</button>` : ""}<button class="preview-card-button" type="button" data-preview="${card.id}" aria-label="Preview ${esc(card.term)} as an Anki card" title="Preview Anki card"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.7"/></svg></button><button class="dismiss" type="button" data-dismiss="${card.id}" aria-label="Dismiss ${esc(card.term)}">Dismiss</button>${card.approved ? acceptControl : ""}`;
   return `<article class="card ${card.approved ? "accepted-card" : ""}" aria-label="${esc(card.term)} card">
@@ -315,6 +332,7 @@ function previewTemplate(card: Card) {
   const audioUrl = previewVariant === "pair" ? card.aspectAudioPreviewUrl : card.audioPreviewUrl;
   const audioCacheKey = `${card.id}-${previewVariant === "pair" ? "partner" : "primary"}`;
   const casePrompt = card.partOfSpeech.includes("verb") ? card.casePrompt : "";
+  const conjugation = previewVariant === "pair" ? card.aspectConjugation : card.conjugation;
   const examples = (previewVariant === "pair"
     ? [{ example: card.aspectExample ?? "", exampleTranslation: card.aspectExampleTranslation ?? "" }]
     : [{ example: card.example, exampleTranslation: card.exampleTranslation }, ...(card.additionalExamples ?? [])])
@@ -327,7 +345,7 @@ function previewTemplate(card: Card) {
         <article class="anki-card ${previewBack ? "back" : "front"}">
           ${card.imagePreviewUrl ? `<img class="anki-image" src="${esc(card.imagePreviewUrl)}" alt="Selected card image" />` : ""}<div class="anki-term">${esc(displayTerm)}</div>
           ${isPair || hasBothAspects ? `<div class="anki-own-aspect ${ownAspectClass}">${esc(ownAspect)} verb</div>` : ""}
-          ${!previewBack ? `${audioUrl ? `<audio class="anki-audio" controls preload="metadata" src="${esc(audioUrl)}">Pronunciation audio</audio>` : remoteAudioUrl && isTauri && audioCacheQueue.has(audioCacheKey) ? `<div class="anki-no-audio">Caching pronunciation…</div>` : remoteAudioUrl && !isTauri ? `<audio class="anki-audio" controls preload="metadata" src="${esc(remoteAudioUrl)}">Pronunciation audio</audio>` : `<div class="anki-no-audio">Pronunciation will be added when available.</div>`}<div class="anki-meta">${esc(card.partOfSpeech)}</div>` : `<hr /><div class="anki-translation">${esc(card.translation)}</div>${casePrompt ? `<div class="anki-case">${esc(casePrompt)}</div>` : ""}${isPair ? `<div class="anki-partner ${partnerAspect}"><span>${esc(partnerAspect)} partner</span><strong>${esc(pairedTerm)}</strong></div>` : ""}${examples}`}
+          ${!previewBack ? `${audioUrl ? `<audio class="anki-audio" controls preload="metadata" src="${esc(audioUrl)}">Pronunciation audio</audio>` : remoteAudioUrl && isTauri && audioCacheQueue.has(audioCacheKey) ? `<div class="anki-no-audio">Caching pronunciation…</div>` : remoteAudioUrl && !isTauri ? `<audio class="anki-audio" controls preload="metadata" src="${esc(remoteAudioUrl)}">Pronunciation audio</audio>` : `<div class="anki-no-audio">Pronunciation will be added when available.</div>`}<div class="anki-meta">${esc(card.partOfSpeech)}</div>` : `<hr /><div class="anki-translation">${esc(card.translation)}</div>${casePrompt ? `<div class="anki-case">${esc(casePrompt)}</div>` : ""}${isPair ? `<div class="anki-partner ${partnerAspect}"><span>${esc(partnerAspect)} partner</span><strong>${esc(pairedTerm)}</strong></div>` : ""}${examples}${conjugationTable(conjugation, "anki-conjugation")}`}
         </article>
       </div>
       <footer class="preview-footer"><button class="primary" id="flip-preview">${previewBack ? "Front" : "Back"}</button></footer>
