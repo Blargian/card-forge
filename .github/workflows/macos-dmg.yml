@@ -2,11 +2,16 @@ name: Build macOS DMG
 
 on:
   push:
-    branches: [main]
+    tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Version tag for the release (for example, v0.1.1)
+        required: true
+        type: string
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   dmg:
@@ -32,10 +37,17 @@ jobs:
       - name: Build the DMG
         run: npm run mac:dmg
 
-      - name: Upload the DMG
-        uses: actions/upload-artifact@v4
-        with:
-          name: card-forge-macos-dmg
-          path: src-tauri/target/release/bundle/dmg/*.dmg
-          if-no-files-found: error
-          retention-days: 30
+      - name: Create or update the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          DMG_FILE=$(find src-tauri/target/release/bundle/dmg -name '*.dmg' -print -quit)
+          test -n "$DMG_FILE"
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$DMG_FILE" --clobber
+          else
+            gh release create "$RELEASE_TAG" "$DMG_FILE" \
+              --title "Card Forge $RELEASE_TAG" \
+              --generate-notes
+          fi
