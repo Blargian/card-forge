@@ -84,6 +84,7 @@ let cardInfoId: string | null = null;
 let settingsOpen = false;
 let entryKind: EntryKind = "word";
 let draftTerms = "";
+let draftDownloadPath: string | null = null;
 let pendingPhraseReview: PendingPhraseReview | null = null;
 let selectedPhraseChoices = new Set<string>();
 const audioCacheQueue = new Set<string>();
@@ -254,7 +255,7 @@ function render() {
     ${imagePickerCardId ? imagePickerTemplate() : ""}
     ${audioPickerCardId ? audioPickerTemplate() : ""}
     ${pendingPhraseReview ? phraseReviewTemplate(pendingPhraseReview) : ""}
-    ${toast ? `<div class="toast" role="status"><span>${esc(toast)}</span><button id="dismiss-toast" type="button" aria-label="Dismiss message">×</button></div>` : ""}
+    ${toast ? `<div class="toast" role="status">${toast === "Draft downloaded." && draftDownloadPath ? `<button class="toast-message" id="reveal-draft" type="button">${esc(toast)}</button>` : `<span>${esc(toast)}</span>`}<button id="dismiss-toast" type="button" aria-label="Dismiss message">×</button></div>` : ""}
   `;
   bindEvents();
 }
@@ -377,7 +378,19 @@ function audioPickerTemplate() {
 }
 
 function bindEvents() {
-  document.querySelector("#dismiss-toast")?.addEventListener("click", () => { toast = ""; render(); });
+  document.querySelector("#dismiss-toast")?.addEventListener("click", () => { toast = ""; draftDownloadPath = null; render(); });
+  document.querySelector("#reveal-draft")?.addEventListener("click", async () => {
+    if (!draftDownloadPath) return;
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("reveal_draft_file", { path: draftDownloadPath });
+      toast = "Opened in Finder.";
+    } catch (error) {
+      toast = `Could not reveal the draft: ${String(error)}`;
+    }
+    draftDownloadPath = null;
+    render();
+  });
   document.querySelectorAll<HTMLButtonElement>("[data-open-settings]").forEach((button) => button.addEventListener("click", () => { settingsOpen = true; render(); }));
   document.querySelector("#close-settings")?.addEventListener("click", () => { settingsOpen = false; render(); });
   document.querySelector("#settings-overlay")?.addEventListener("click", (event) => { if (event.target === event.currentTarget) { settingsOpen = false; render(); } });
@@ -524,7 +537,7 @@ function bindEvents() {
     saveState();
   });
   document.querySelector("#approve-all")?.addEventListener("click", () => { cards.filter(isHighConfidence).forEach((card) => card.approved = true); toast = "High-confidence cards accepted."; render(); });
-  document.querySelector("#export-json")?.addEventListener("click", exportDraft);
+  document.querySelector("#export-json")?.addEventListener("click", () => { void exportDraft(); });
   document.querySelector("#send-anki")?.addEventListener("click", sendToAnki);
 }
 
@@ -726,10 +739,25 @@ async function createCards(entries: Array<{ term: string; kind: EntryKind }>) {
   render();
 }
 
-function exportDraft() {
-  const blob = new Blob([JSON.stringify(cards, null, 2)], { type: "application/json" });
+async function exportDraft() {
+  const draft = JSON.stringify(cards, null, 2);
+  if (isTauri) {
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      draftDownloadPath = await invoke<string>("export_draft", { draftJson: draft });
+      toast = "Draft downloaded.";
+      render();
+      return;
+    } catch (error) {
+      toast = `Could not save the draft: ${String(error)}`;
+      render();
+      return;
+    }
+  }
+  const blob = new Blob([draft], { type: "application/json" });
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob); link.download = "card-forge-draft.json"; link.click(); URL.revokeObjectURL(link.href);
+  draftDownloadPath = null;
   toast = "Draft downloaded."; render();
 }
 

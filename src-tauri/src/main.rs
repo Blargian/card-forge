@@ -145,6 +145,42 @@ fn cache_enrichment(app: &AppHandle, lookup: &str, enrichment: &Enrichment) {
     let _ = std::fs::write(path, serialized);
 }
 
+#[tauri::command]
+fn export_draft(app: AppHandle, draft_json: String) -> Result<String, String> {
+    let downloads = app
+        .path()
+        .download_dir()
+        .map_err(|_| "Could not find your Downloads folder.".to_string())?;
+    std::fs::create_dir_all(&downloads)
+        .map_err(|_| "Could not prepare your Downloads folder.".to_string())?;
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| "Could not name the draft file.".to_string())?
+        .as_millis();
+    let path = downloads.join(format!("card-forge-draft-{timestamp}.json"));
+    std::fs::write(&path, draft_json)
+        .map_err(|_| "Could not save the draft file.".to_string())?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn reveal_draft_file(path: String) -> Result<(), String> {
+    let path = std::path::PathBuf::from(path);
+    if !path.is_file() {
+        return Err("The downloaded draft file could no longer be found.".to_string());
+    }
+    let status = Command::new("open")
+        .arg("-R")
+        .arg(path)
+        .status()
+        .map_err(|_| "Could not open Finder.".to_string())?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("Finder could not reveal the downloaded draft.".to_string())
+    }
+}
+
 #[derive(Serialize)]
 struct AnkiRequest {
     action: String,
@@ -1609,6 +1645,8 @@ fn main() {
             search_openverse_images,
             prefetch_image,
             cache_local_media,
+            export_draft,
+            reveal_draft_file,
             resolve_openrussian_stress,
             send_to_anki
         ])
