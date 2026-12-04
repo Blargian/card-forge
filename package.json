@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "android:apk": "tauri android build --apk --target aarch64",
     "tauri": "tauri"
   },
   "devDependencies": {
