@@ -78,6 +78,7 @@ let imageLoading = false;
 let cardInfoId: string | null = null;
 let settingsOpen = false;
 let entryKind: EntryKind = "word";
+let draftTerms = "";
 let pendingPhraseReview: PendingPhraseReview | null = null;
 let selectedPhraseChoices = new Set<string>();
 const audioCacheQueue = new Set<string>();
@@ -204,7 +205,7 @@ function render() {
         <section class="composer">
           <div>
             <label for="new-terms">Add vocabulary</label>
-            <textarea id="new-terms" placeholder="Paste words, phrases, or sentences — one per line"></textarea>
+            <textarea id="new-terms" placeholder="Paste words, phrases, or sentences — one per line">${esc(draftTerms)}</textarea>
             <div class="entry-kinds" aria-label="Type of entry">
               ${(["word", "fixed-phrase", "collocation"] as EntryKind[]).map((kind) => `<button type="button" class="${entryKind === kind ? "selected" : ""}" data-entry-kind="${kind}">${kind === "word" ? "Word" : kind === "fixed-phrase" ? "Fixed phrase" : "Collocation"}</button>`).join("")}
             </div>
@@ -380,7 +381,10 @@ function bindEvents() {
     render();
     void prefetchBatchAudio(restored);
   }));
-  document.querySelectorAll<HTMLButtonElement>("[data-entry-kind]").forEach((button) => button.addEventListener("click", () => { entryKind = button.dataset.entryKind as EntryKind; render(); }));
+  document.querySelectorAll<HTMLButtonElement>("[data-entry-kind]").forEach((button) => button.addEventListener("click", () => selectEntryKind(button.dataset.entryKind as EntryKind)));
+  document.querySelector<HTMLTextAreaElement>("#new-terms")?.addEventListener("input", (event) => {
+    draftTerms = (event.currentTarget as HTMLTextAreaElement).value;
+  });
   document.querySelector<HTMLTextAreaElement>("#new-terms")?.addEventListener("paste", () => {
     window.setTimeout(() => {
       const input = document.querySelector<HTMLTextAreaElement>("#new-terms");
@@ -626,9 +630,10 @@ async function attachLocalMedia(card: Card, file: File) {
 
 async function generateCards() {
   const input = document.querySelector<HTMLTextAreaElement>("#new-terms");
-  const terms = input?.value.split("\n").map((value) => value.trim()).filter(Boolean) ?? [];
+  const terms = draftTerms.split("\n").map((value) => value.trim()).filter(Boolean);
   if (!input || !terms.length) { toast = "Paste one or more terms first."; render(); return; }
   if (!isTauri) { toast = "Live lookups need Card Forge Desktop; the browser preview will not add unfinished cards."; render(); return; }
+  draftTerms = "";
   input.value = "";
   if (entryKind !== "word") {
     toast = "Checking the phrase and its individual words…";

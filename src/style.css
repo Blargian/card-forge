@@ -59,6 +59,9 @@ main > *, .workspace, .review-panel, .card-list { min-width: 0; }
 .summary-filter:hover .metric, .summary-filter:focus-visible .metric { color: #244d39; }
 .summary-filter:focus-visible { border-radius: 4px; outline: 2px solid #8dad97; outline-offset: 4px; }
 
+/* Keep the review filters and bulk action aligned, even with long labels. */
+.cards-header .review-tabs button, .cards-header > .quiet { align-items: center; display: inline-flex; height: 40px; justify-content: center; white-space: nowrap; }
+
 /* Persistent export history. */
 .history-table { border: 1px solid #e0e3dc; border-radius: 11px; overflow: hidden; }
 .history-row { align-items: center; border-top: 1px solid #eef0eb; display: grid; gap: 14px; grid-template-columns: 1.15fr .8fr 1fr 1.5fr auto; min-height: 58px; padding: 10px 14px; }
