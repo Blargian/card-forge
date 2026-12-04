@@ -1,0 +1,41 @@
+name: Build macOS DMG
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dmg:
+    name: macOS DMG
+    runs-on: macos-latest
+
+    steps:
+      - name: Check out the app
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install app dependencies
+        run: npm ci
+
+      - name: Build the DMG
+        run: npm run mac:dmg
+
+      - name: Upload the DMG
+        uses: actions/upload-artifact@v4
+        with:
+          name: card-forge-macos-dmg
+          path: src-tauri/target/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+          retention-days: 30

@@ -4,7 +4,6 @@ dist/
 
 # Tauri / Rust build output
 src-tauri/target/
-src-tauri/gen/android/
 
 # Local application state and scratch files
 tmp/
