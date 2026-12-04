@@ -4,7 +4,7 @@ type Status = "ready" | "needs-review" | "draft";
 type Filter = "high-confidence" | "accepted" | "needs-review" | "history";
 type EntryKind = "word" | "fixed-phrase" | "collocation";
 type ExtraExample = { example: string; exampleTranslation: string };
-type Enrichment = Pick<Card, "term" | "translation" | "partOfSpeech" | "casePrompt" | "aspect" | "aspectType" | "audioUrl" | "aspectAudioUrl" | "example" | "exampleTranslation" | "confidence" | "status">;
+type Enrichment = Pick<Card, "term" | "translation" | "partOfSpeech" | "casePrompt" | "aspect" | "aspectType" | "audioUrl" | "aspectAudioUrl" | "example" | "exampleTranslation" | "aspectExample" | "aspectExampleTranslation" | "confidence" | "status">;
 type Card = {
   id: string;
   term: string;
@@ -24,6 +24,8 @@ type Card = {
   imagePreviewUrl?: string;
   example: string;
   exampleTranslation: string;
+  aspectExample?: string;
+  aspectExampleTranslation?: string;
   additionalExamples?: ExtraExample[];
   confidence: number;
   status: Status;
@@ -313,8 +315,10 @@ function previewTemplate(card: Card) {
   const audioUrl = previewVariant === "pair" ? card.aspectAudioPreviewUrl : card.audioPreviewUrl;
   const audioCacheKey = `${card.id}-${previewVariant === "pair" ? "partner" : "primary"}`;
   const casePrompt = card.partOfSpeech.includes("verb") ? card.casePrompt : "";
-  const examples = [{ example: card.example, exampleTranslation: card.exampleTranslation }, ...(card.additionalExamples ?? [])]
-    .filter((item, index) => index === 0 || item.example.trim() || item.exampleTranslation.trim())
+  const examples = (previewVariant === "pair"
+    ? [{ example: card.aspectExample ?? "", exampleTranslation: card.aspectExampleTranslation ?? "" }]
+    : [{ example: card.example, exampleTranslation: card.exampleTranslation }, ...(card.additionalExamples ?? [])])
+    .filter((item) => item.example.trim() || item.exampleTranslation.trim())
     .map((item, index) => `<div class="anki-example ${index ? "additional" : ""}">${esc(item.example)}</div><div class="anki-example-translation">${esc(item.exampleTranslation)}</div>`).join("");
   return `<div class="preview-overlay" id="preview-overlay" role="dialog" aria-modal="true" aria-label="Anki card preview">
     <section class="preview-panel">

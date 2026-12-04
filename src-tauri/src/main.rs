@@ -35,6 +35,10 @@ struct Card {
     example: String,
     example_translation: String,
     #[serde(default)]
+    aspect_example: String,
+    #[serde(default)]
+    aspect_example_translation: String,
+    #[serde(default)]
     additional_examples: Vec<ExtraExample>,
 }
 
@@ -82,6 +86,10 @@ struct Enrichment {
     aspect_audio_url: Option<String>,
     example: String,
     example_translation: String,
+    #[serde(default)]
+    aspect_example: String,
+    #[serde(default)]
+    aspect_example_translation: String,
     confidence: u8,
     status: String,
 }
@@ -546,6 +554,8 @@ async fn kaikki_enrichment(lookup: &str) -> Option<Enrichment> {
         aspect_audio_url: None,
         example: String::new(),
         example_translation: String::new(),
+        aspect_example: String::new(),
+        aspect_example_translation: String::new(),
         confidence: 68,
         status: "needs-review".to_owned(),
     })
@@ -646,6 +656,56 @@ async fn tatoeba_example(lookup: &str) -> Option<(String, String)> {
         })
 }
 
+fn direct_openrussian_example(word: &Value) -> Option<(String, String)> {
+    word.get("translations")
+        .and_then(Value::as_array)?
+        .iter()
+        .find_map(|translation| {
+            let russian = translation.get("exampleRu").and_then(Value::as_str)?.trim();
+            let english = translation.get("exampleTl").and_then(Value::as_str)?.trim();
+            (!russian.is_empty() && !english.is_empty()).then(|| {
+                (openrussian_stress_to_unicode(russian), english.to_owned())
+            })
+        })
+}
+
+async fn openrussian_example_for(lookup: &str) -> Option<(String, String)> {
+    let mut url = reqwest::Url::parse("https://en.openrussian.org/ru/").ok()?;
+    url.path_segments_mut().ok()?.push(lookup);
+    let response = Client::new().get(url).send().await.ok()?;
+    if !response.status().is_success() {
+        return tatoeba_example(lookup).await;
+    }
+    let page = response.text().await.ok()?;
+    let Some(raw_data) = page
+        .split_once("<script id=\"__NEXT_DATA__\" type=\"application/json\">")
+        .and_then(|(_, tail)| tail.split_once("</script>").map(|(data, _)| data))
+    else {
+        return tatoeba_example(lookup).await;
+    };
+    let Ok(data) = serde_json::from_str::<Value>(raw_data) else {
+        return tatoeba_example(lookup).await;
+    };
+    let Some(words) = data
+        .pointer("/props/pageProps/info/words")
+        .and_then(Value::as_array)
+    else {
+        return tatoeba_example(lookup).await;
+    };
+    let Some(word) = words
+        .iter()
+        .find(|word| word.get("bare").and_then(Value::as_str) == Some(lookup))
+        .or_else(|| words.first())
+    else {
+        return tatoeba_example(lookup).await;
+    };
+    if let Some(example) = direct_openrussian_example(word) {
+        Some(example)
+    } else {
+        tatoeba_example(lookup).await
+    }
+}
+
 #[tauri::command]
 async fn enrich_openrussian(app: AppHandle, term: String) -> Result<Option<Enrichment>, String> {
     let lookup = strip_stress(&term);
@@ -662,7 +722,13 @@ async fn enrich_openrussian(app: AppHandle, term: String) -> Result<Option<Enric
     }
     if cached
         .as_ref()
-        .is_some_and(|entry| !entry.example.is_empty() && !entry.example_translation.is_empty())
+        .is_some_and(|entry| {
+            !entry.example.is_empty()
+                && !entry.example_translation.is_empty()
+                && (entry.aspect.is_empty()
+                    || (!entry.aspect_example.is_empty()
+                        && !entry.aspect_example_translation.is_empty()))
+        })
     {
         return Ok(cached);
     }
@@ -715,24 +781,7 @@ async fn enrich_openrussian(app: AppHandle, term: String) -> Result<Option<Enric
         .get("translations")
         .and_then(Value::as_array)
         .and_then(|translations| translations.first());
-    let mut example = primary_translation
-        .and_then(|translation| translation.get("exampleRu"))
-        .and_then(Value::as_str)
-        .or_else(|| {
-            word.pointer("/sentences/0/ru")
-                .and_then(Value::as_str)
-        })
-        .map(openrussian_stress_to_unicode)
-        .unwrap_or_default();
-    let mut example_translation = primary_translation
-        .and_then(|translation| translation.get("exampleTl"))
-        .and_then(Value::as_str)
-        .or_else(|| {
-            word.pointer("/sentences/0/tl")
-                .and_then(Value::as_str)
-        })
-        .unwrap_or_default()
-        .to_owned();
+    let (mut example, mut example_translation) = direct_openrussian_example(word).unwrap_or_default();
     if example.is_empty() || example_translation.is_empty() {
         if let Some((fallback_example, fallback_translation)) = tatoeba_example(&lookup).await {
             example = fallback_example;
@@ -750,6 +799,20 @@ async fn enrich_openrussian(app: AppHandle, term: String) -> Result<Option<Enric
         .and_then(Value::as_str)
         .map(openrussian_stress_to_unicode)
         .unwrap_or_default();
+    let partner_lookup = partner
+        .and_then(|partner| partner.get("bare").or_else(|| partner.get("accented")))
+        .and_then(Value::as_str)
+        .map(strip_stress)
+        .unwrap_or_default();
+    let (mut aspect_example, mut aspect_example_translation) = if partner_lookup.is_empty() {
+        (String::new(), String::new())
+    } else {
+        openrussian_example_for(&partner_lookup).await.unwrap_or_default()
+    };
+    if aspect_example == example {
+        aspect_example.clear();
+        aspect_example_translation.clear();
+    }
     let source_info = primary_translation
         .and_then(|translation| translation.get("info"))
         .and_then(Value::as_str)
@@ -774,6 +837,8 @@ async fn enrich_openrussian(app: AppHandle, term: String) -> Result<Option<Enric
         }),
         example,
         example_translation,
+        aspect_example,
+        aspect_example_translation,
         confidence: if word_type == "verb" && aspect_type.is_empty() {
             80
         } else {
@@ -852,11 +917,17 @@ async fn resolve_openrussian_stress(term: String) -> Result<Option<String>, Stri
     Ok(Some(apply_dictionary_stress(&term, &strip_html(raw_term))))
 }
 
-fn examples_for_anki(card: &Card) -> (String, String) {
-    let mut examples = vec![card.example.clone()];
-    let mut translations = vec![card.example_translation.clone()];
-    for extra in &card.additional_examples {
-        if extra.example.trim().is_empty() && extra.example_translation.trim().is_empty() { continue; }
+fn examples_for_anki(
+    example: &str,
+    example_translation: &str,
+    additional_examples: &[ExtraExample],
+) -> (String, String) {
+    let mut examples = vec![example.to_owned()];
+    let mut translations = vec![example_translation.to_owned()];
+    for extra in additional_examples {
+        if extra.example.trim().is_empty() && extra.example_translation.trim().is_empty() {
+            continue;
+        }
         examples.push(extra.example.clone());
         translations.push(extra.example_translation.clone());
     }
@@ -872,9 +943,20 @@ fn anki_note(
     aspect_pair: &str,
     audio: &str,
     image: &str,
+    example: &str,
+    example_translation: &str,
+    include_additional_examples: bool,
     id_suffix: &str,
 ) -> Value {
-    let (examples, example_translations) = examples_for_anki(card);
+    let (examples, example_translations) = examples_for_anki(
+        example,
+        example_translation,
+        if include_additional_examples {
+            &card.additional_examples
+        } else {
+            &[]
+        },
+    );
     json!({
         "deckName": deck_name,
         "modelName": MODEL_NAME,
@@ -1326,6 +1408,9 @@ async fn send_to_anki(
                 &card.aspect,
                 &primary_audio,
                 &image,
+                &card.example,
+                &card.example_translation,
+                true,
                 "::primary",
             ));
             notes.push(anki_note(
@@ -1337,6 +1422,9 @@ async fn send_to_anki(
                 &card.term,
                 &partner_audio,
                 &image,
+                &card.aspect_example,
+                &card.aspect_example_translation,
+                false,
                 "::partner",
             ));
         } else {
@@ -1355,7 +1443,20 @@ async fn send_to_anki(
             } else {
                 ("", "")
             };
-            notes.push(anki_note(card, &deck_name, &card.term, aspect_label, aspect_class, "", &audio, &image, ""));
+            notes.push(anki_note(
+                card,
+                &deck_name,
+                &card.term,
+                aspect_label,
+                aspect_class,
+                "",
+                &audio,
+                &image,
+                &card.example,
+                &card.example_translation,
+                true,
+                "",
+            ));
         }
     }
     let result = anki("addNotes", json!({ "notes": notes })).await?;
@@ -1401,6 +1502,23 @@ mod tests {
     fn normalizes_an_inflected_adjective_noun_phrase() {
         let result = analyze_russian_phrases(vec!["процентную ставку".to_string()]).unwrap();
         assert_eq!(result[0].suggested.as_deref(), Some("процентная ставка"));
+    }
+
+    #[test]
+    fn prefers_a_direct_openrussian_example() {
+        let word = json!({
+            "translations": [
+                { "exampleRu": "", "exampleTl": "" },
+                { "exampleRu": "Он подорва́л мост.", "exampleTl": "He blew up the bridge." }
+            ]
+        });
+        assert_eq!(
+            direct_openrussian_example(&word),
+            Some((
+                "Он подорва́л мост.".to_string(),
+                "He blew up the bridge.".to_string()
+            ))
+        );
     }
 
     #[test]
