@@ -25,3 +25,21 @@ The enrichment policy is deliberately **free-first**: OpenRussian’s downloadab
 4. In Anki Desktop, install and enable AnkiConnect before using **Send to Anki**.
 
 The browser preview (`npm run dev`) is useful for interface work, but cannot access Anki or the desktop lookup/cache services.
+
+## Installing a downloaded macOS release
+
+Releases include a `.dmg` installer for Apple Silicon Macs. Open the downloaded DMG, then drag **Card Forge.app** into your Applications folder. The DMG includes an Applications shortcut, but its visual placement can be inconsistent when it is built in continuous integration; opening Finder and dragging the app into **Applications** manually works just as well.
+
+Card Forge is currently a personal project and is not signed with a paid Apple Developer certificate or notarized by Apple. macOS may therefore say that the app is from an unidentified developer, or that it is damaged, when it is first opened after downloading.
+
+Only if you downloaded the app from this repository's [Releases](https://github.com/Blargian/card-forge/releases) page, you can approve it as follows:
+
+1. Move **Card Forge.app** to Applications.
+2. In Finder, Control-click the app and choose **Open**. Confirm **Open** again if macOS asks.
+3. If macOS still reports that the app is damaged, open Terminal and run:
+
+   ```bash
+   xattr -dr com.apple.quarantine "/Applications/Card Forge.app"
+   ```
+
+   This removes macOS's download quarantine flag from that local copy only. Do not use this command for software you do not trust.
