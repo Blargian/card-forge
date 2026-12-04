@@ -271,7 +271,7 @@ def preserve_case(source, replacement):
         return replacement[:1].upper() + replacement[1:]
     return replacement
 
-def corrected_phrase(term):
+def dictionary_phrase(term):
     matches = list(word_re.finditer(term))
     if len(matches) < 2:
         return None
@@ -279,21 +279,25 @@ def corrected_phrase(term):
     parses = [morph.parse(token)[0] for token in tokens]
     replacements = list(tokens)
     changed = False
-    # An adjective normally agrees with the noun that follows it. Correct only
-    # that unambiguous, useful case; phrases otherwise stay exactly as pasted.
+    # A fixed adjective-noun phrase is best learned in its dictionary form,
+    # rather than the inflected form copied from a sentence. Normalize the noun
+    # first, then make the preceding adjective agree with that normalized noun.
+    # Other kinds of phrases stay exactly as pasted.
     for index in range(len(tokens) - 1):
         adjective, noun = parses[index], parses[index + 1]
         if adjective.tag.POS not in {"ADJF", "PRTF"} or noun.tag.POS != "NOUN":
             continue
-        target = set(noun.tag.grammemes) & {
+        dictionary_noun = morph.parse(noun.normal_form)[0]
+        target = set(dictionary_noun.tag.grammemes) & {
             "sing", "plur", "nomn", "gent", "datv", "accs", "ablt", "loct",
             "masc", "femn", "neut"
         }
-        if "accs" in target:
-            target |= set(noun.tag.grammemes) & {"anim", "inan"}
         inflected = adjective.inflect(target)
-        if inflected and inflected.word != tokens[index].lower():
-            replacements[index] = preserve_case(tokens[index], inflected.word)
+        normalized_noun = preserve_case(tokens[index + 1], dictionary_noun.word)
+        normalized_adjective = preserve_case(tokens[index], inflected.word) if inflected else tokens[index]
+        if normalized_adjective != tokens[index] or normalized_noun != tokens[index + 1]:
+            replacements[index] = normalized_adjective
+            replacements[index + 1] = normalized_noun
             changed = True
     if not changed:
         return None
@@ -318,7 +322,7 @@ for term in terms:
         })
     result.append({
         "original": term,
-        "suggested": corrected_phrase(term),
+        "suggested": dictionary_phrase(term),
         "words": words,
     })
 print(json.dumps(result, ensure_ascii=False))
@@ -1391,6 +1395,12 @@ mod tests {
         let result = analyze_russian_phrases(vec!["медицинские приспособление".to_string()]).unwrap();
         assert_eq!(result[0].suggested.as_deref(), Some("медицинское приспособление"));
         assert_eq!(result[0].words[1].lemma, "приспособление");
+    }
+
+    #[test]
+    fn normalizes_an_inflected_adjective_noun_phrase() {
+        let result = analyze_russian_phrases(vec!["процентную ставку".to_string()]).unwrap();
+        assert_eq!(result[0].suggested.as_deref(), Some("процентная ставка"));
     }
 
     #[test]
