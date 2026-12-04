@@ -1,0 +1,16 @@
+# JavaScript dependencies and build output
+node_modules/
+dist/
+
+# Tauri / Rust build output
+src-tauri/target/
+
+# Local application state and scratch files
+tmp/
+*.log
+.DS_Store
+
+# Local environment overrides
+.env
+.env.*
+!.env.example

@@ -1,0 +1,1 @@
+{"desktop":{"identifier":"desktop","description":"Desktop-only privileges for the Card Forge window.","local":true,"windows":["main"],"permissions":["core:default","opener:default"],"platforms":["macOS","windows","linux"]}}

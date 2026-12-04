@@ -1,0 +1,9 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Card Forge",
+  "version": "0.1.0",
+  "identifier": "com.cardforge.app",
+  "build": { "frontendDist": "../dist", "devUrl": "http://localhost:1420", "beforeDevCommand": "npm run dev", "beforeBuildCommand": "npm run build" },
+  "app": { "windows": [{ "title": "Card Forge", "width": 1180, "height": 780, "minWidth": 900, "minHeight": 620 }], "security": { "capabilities": ["desktop"] } },
+  "bundle": { "active": true, "targets": "all", "icon": ["icons/icon.icns", "icons/icon.ico", "icons/icon.png"] }
+}
