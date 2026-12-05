@@ -7,9 +7,18 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::process::{Command, Stdio};
+use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
 const MODEL_NAME: &str = "Card Forge Russian v4";
+
+fn http_client() -> Client {
+    Client::builder()
+        .connect_timeout(Duration::from_secs(2))
+        .timeout(Duration::from_secs(4))
+        .build()
+        .expect("Card Forge HTTP client configuration is valid")
+}
 
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -588,7 +597,7 @@ async fn kaikki_enrichment(lookup: &str) -> Option<Enrichment> {
         segments.push(&first_two);
         segments.push(&format!("{}.html", lookup));
     }
-    let response = Client::new().get(url).send().await.ok()?;
+    let response = http_client().get(url).send().await.ok()?;
     if !response.status().is_success() {
         return None;
     }
@@ -639,7 +648,7 @@ async fn kaikki_lemma(lookup: &str) -> Option<String> {
         segments.push(&first_two);
         segments.push(&format!("{}.html", lookup));
     }
-    let response = Client::new().get(url).send().await.ok()?;
+    let response = http_client().get(url).send().await.ok()?;
     if !response.status().is_success() { return None; }
     let page = response.text().await.ok()?;
     let lemma = strip_html(text_between(
@@ -683,7 +692,7 @@ async fn tatoeba_example(lookup: &str) -> Option<(String, String)> {
         .append_pair("trans:is_unapproved", "no")
         .append_pair("sort", "relevance")
         .append_pair("limit", "5");
-    let response = Client::new().get(url).send().await.ok()?;
+    let response = http_client().get(url).send().await.ok()?;
     if !response.status().is_success() {
         return None;
     }
@@ -768,7 +777,7 @@ async fn openrussian_verb_details_for(lookup: &str) -> VerbDetails {
     } else {
         return fallback().await;
     }
-    let response = match Client::new().get(url).send().await {
+    let response = match http_client().get(url).send().await {
         Ok(response) if response.status().is_success() => response,
         _ => return fallback().await,
     };
@@ -840,7 +849,7 @@ async fn enrich_openrussian(app: AppHandle, term: String) -> Result<Option<Enric
     url.path_segments_mut()
         .map_err(|_| "Could not prepare the OpenRussian lookup.".to_string())?
         .push(&lookup);
-    let response = match Client::new().get(url).send().await {
+    let response = match http_client().get(url).send().await {
         Ok(response) if response.status().is_success() => response,
         _ => return Ok(cached_or_fallback(&app, &lookup, cached.clone()).await),
     };
@@ -972,7 +981,7 @@ async fn resolve_openrussian_stress(term: String) -> Result<Option<String>, Stri
     url.path_segments_mut()
         .map_err(|_| "Could not prepare the OpenRussian lookup.".to_string())?
         .push(&lookup);
-    let response = Client::new()
+    let response = http_client()
         .get(url)
         .send()
         .await

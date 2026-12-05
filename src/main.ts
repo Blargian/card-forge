@@ -833,9 +833,16 @@ async function resolvePhraseStress(card: Card) {
 
 async function enrichCard(card: Card) {
   if (!isTauri) return;
+  let timeoutId: number | undefined;
   try {
     const { invoke } = await import("@tauri-apps/api/core");
-    const enrichment = await invoke<Enrichment | null>("enrich_openrussian", { term: card.term });
+    const timeout = new Promise<never>((_, reject) => {
+      timeoutId = window.setTimeout(() => reject(new Error("The dictionary lookup took too long.")), 15_000);
+    });
+    const enrichment = await Promise.race([
+      invoke<Enrichment | null>("enrich_openrussian", { term: card.term }),
+      timeout,
+    ]);
     if (enrichment) {
       Object.assign(card, enrichment);
       card.lookupError = undefined;
@@ -847,12 +854,11 @@ async function enrichCard(card: Card) {
         card.aspectType = "";
         card.status = "needs-review";
         card.lookupError = undefined;
-        render();
-        return;
+      } else {
+        card.partOfSpeech = "No matching OpenRussian entry";
+        card.lookupError = "No matching OpenRussian entry was found for this card.";
+        card.status = "needs-review";
       }
-      card.partOfSpeech = "No matching OpenRussian entry";
-      card.lookupError = "No matching OpenRussian entry was found for this card.";
-      card.status = "needs-review";
     }
   } catch {
     if (isPhraseCard(card)) {
@@ -862,13 +868,13 @@ async function enrichCard(card: Card) {
       card.aspectType = "";
       card.status = "needs-review";
       card.lookupError = undefined;
-      render();
-      return;
+    } else {
+      card.lookupError = "OpenRussian could not be reached for this card. Check your connection and try adding the word again.";
+      card.partOfSpeech = "Lookup unavailable — review manually";
+      card.status = "needs-review";
     }
-    card.lookupError = "OpenRussian could not be reached for this card. Check your connection and try adding the word again.";
-    card.partOfSpeech = "Lookup unavailable — review manually";
-    card.status = "needs-review";
   }
+  if (timeoutId !== undefined) window.clearTimeout(timeoutId);
   render();
 }
 
