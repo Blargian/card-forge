@@ -1081,6 +1081,30 @@ async function hydrateMissingAudio() {
   render();
 }
 
+async function hydrateMissingVerbGrammar() {
+  if (!isTauri) return;
+  const incomplete = cards.filter((card) => card.partOfSpeech.includes("verb")
+    && (!card.casePrompt || (isVerbPair(card) && !card.aspectCasePrompt)));
+  if (!incomplete.length) return;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await Promise.all(incomplete.map(async (card) => {
+      const enrichment = await invoke<Enrichment | null>("enrich_openrussian", { term: card.term });
+      if (!enrichment) return;
+      // Preserve everything the learner has edited. This migration only fills
+      // grammar cues that were absent before the Wiktionary parser fix.
+      if (!card.casePrompt && enrichment.casePrompt) card.casePrompt = enrichment.casePrompt;
+      if (isVerbPair(card) && !card.aspectCasePrompt && enrichment.aspectCasePrompt) {
+        card.aspectCasePrompt = enrichment.aspectCasePrompt;
+      }
+    }));
+  } catch {
+    // A saved card remains usable if the dictionary is temporarily unavailable.
+  }
+  render();
+}
+
 render();
 void prefetchBatchAudio(cards);
 void hydrateMissingAudio();
+void hydrateMissingVerbGrammar();
