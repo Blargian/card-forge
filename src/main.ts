@@ -5,7 +5,7 @@ type Filter = "high-confidence" | "accepted" | "needs-review" | "history";
 type EntryKind = "word" | "fixed-phrase" | "collocation";
 type ExtraExample = { example: string; exampleTranslation: string };
 type VerbConjugation = { present: string[]; future: string[]; imperatives: string[]; pasts: string[] };
-type Enrichment = Pick<Card, "term" | "translation" | "partOfSpeech" | "casePrompt" | "aspect" | "aspectType" | "audioUrl" | "aspectAudioUrl" | "example" | "exampleTranslation" | "aspectExample" | "aspectExampleTranslation" | "conjugation" | "aspectConjugation" | "confidence" | "status">;
+type Enrichment = Pick<Card, "term" | "translation" | "partOfSpeech" | "casePrompt" | "aspect" | "aspectType" | "aspectTranslation" | "aspectCasePrompt" | "audioUrl" | "aspectAudioUrl" | "example" | "exampleTranslation" | "aspectExample" | "aspectExampleTranslation" | "conjugation" | "aspectConjugation" | "confidence" | "status">;
 type Card = {
   id: string;
   term: string;
@@ -14,6 +14,8 @@ type Card = {
   casePrompt?: string;
   aspect: string;
   aspectType: "imperfective" | "perfective" | "both" | "";
+  aspectTranslation?: string;
+  aspectCasePrompt?: string;
   audioUrl?: string;
   aspectAudioUrl?: string;
   audioPreviewUrl?: string;
@@ -30,9 +32,12 @@ type Card = {
   conjugation?: VerbConjugation;
   aspectConjugation?: VerbConjugation;
   additionalExamples?: ExtraExample[];
+  aspectAdditionalExamples?: ExtraExample[];
   confidence: number;
   status: Status;
   approved: boolean;
+  primaryApproved?: boolean;
+  aspectApproved?: boolean;
   kind?: EntryKind;
 };
 type PhraseWord = { surface: string; lemma: string; partOfSpeech: string };
@@ -119,13 +124,17 @@ const esc = (value: string) => value.replace(/[&<>'"]/g, (char) => ({ "&": "&amp
 const isHighConfidence = (card: Card) => card.confidence >= 85 && card.status !== "needs-review";
 const needsReview = (card: Card) => card.status === "needs-review" || card.confidence < 85;
 const filterLabel = (value: Filter) => value === "high-confidence" ? "High confidence" : value === "accepted" ? "Accepted" : value === "needs-review" ? "Needs review" : "Export history";
+const isVerbPair = (card: Card) => card.partOfSpeech.includes("verb") && card.aspect.trim() !== "" && card.aspect !== "—";
+const primaryApproved = (card: Card) => isVerbPair(card) ? card.primaryApproved ?? card.approved : card.approved;
+const partnerApproved = (card: Card) => isVerbPair(card) ? card.aspectApproved ?? card.approved : false;
+const selectedForExport = (card: Card) => primaryApproved(card) || partnerApproved(card);
+const acceptedAspectCount = (card: Card) => isVerbPair(card) ? Number(primaryApproved(card)) + Number(partnerApproved(card)) : Number(card.approved);
 const visibleCards = () => filter === "high-confidence"
   ? cards.filter(isHighConfidence)
   : filter === "accepted"
-    ? cards.filter((card) => card.approved)
+    ? cards.filter(selectedForExport)
     : filter === "needs-review" ? cards.filter(needsReview) : [];
-const isVerbPair = (card: Card) => card.partOfSpeech.includes("verb") && card.aspect.trim() !== "" && card.aspect !== "—";
-const exportCardCount = () => cards.filter((card) => card.approved).reduce((count, card) => count + (isVerbPair(card) ? 2 : 1), 0);
+const exportCardCount = () => cards.reduce((count, card) => count + acceptedAspectCount(card), 0);
 const hasStress = (term: string) => term.normalize("NFD").includes("\u0301") || term.includes("ё") || term.includes("Ё");
 const clearLookupPlaceholder = (card: Card) => {
   if (card.translation === "Looking up OpenRussian…") card.translation = "";
@@ -214,7 +223,7 @@ function saveState() {
 function render() {
   saveState();
   const shown = visibleCards();
-  const approved = cards.filter((card) => card.approved).length;
+  const approved = cards.reduce((count, card) => count + acceptedAspectCount(card), 0);
   const ankiCards = exportCardCount();
   const highConfidence = cards.filter(isHighConfidence).length;
   const review = cards.filter(needsReview).length;
@@ -268,6 +277,7 @@ function cardTemplate(card: Card) {
   const gender = nounGender(card);
   const hasBothAspects = card.aspectType === "both";
   const isVerb = card.partOfSpeech.toLowerCase().includes("verb");
+  const isPair = isVerbPair(card);
   const hasPlayableAudio = Boolean(card.audioPreviewUrl);
   const audioControl = `<button class="term-audio ${hasPlayableAudio ? "" : "unavailable"}" type="button" data-play-card-audio="${card.id}" aria-label="Play ${esc(card.term)} pronunciation" title="${hasPlayableAudio ? "Play pronunciation" : "Pronunciation unavailable"}" ${hasPlayableAudio ? "" : "disabled"}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 7 8 5-8 5Z"/></svg></button>`;
   const issues = cardIssues(card);
@@ -277,14 +287,31 @@ function cardTemplate(card: Card) {
   const extraExamples = (card.additionalExamples ?? []).map((item, index) => `<div class="extra-example"><div class="extra-example-heading"><label>Example ${index + 2}</label><button class="remove-example" type="button" data-remove-example="${card.id}" data-example-index="${index}" aria-label="Remove example ${index + 2}">−</button></div><div class="field-row"><input data-extra-example="${card.id}" data-example-index="${index}" value="${esc(item.example)}" /><button class="copy-icon-button" type="button" data-copy-extra-example="${card.id}" data-example-index="${index}" data-copy-tooltip="Copy to clipboard" aria-label="Copy example ${index + 2}"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="11" height="11" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></button></div><small>${esc(item.exampleTranslation)}</small></div>`).join("");
   const exampleControls = `${extraExamples}<button class="add-example" type="button" data-add-example="${card.id}"><span>+</span> Add another example</button>`;
   const conjugation = isVerb ? conjugationTable(card.conjugation) : "";
+  const pairedAspect = card.aspectType === "imperfective" ? "perfective" : "imperfective";
+  const pairEditor = (side: "primary" | "partner") => {
+    const partner = side === "partner";
+    const term = partner ? card.aspect : card.term;
+    const aspect = partner ? pairedAspect : card.aspectType;
+    const translation = partner ? card.aspectTranslation ?? card.translation : card.translation;
+    const casePrompt = partner ? card.aspectCasePrompt ?? "" : card.casePrompt ?? "";
+    const example = partner ? card.aspectExample ?? "" : card.example;
+    const exampleTranslation = partner ? card.aspectExampleTranslation ?? "" : card.exampleTranslation;
+    const extras = partner ? card.aspectAdditionalExamples ?? [] : card.additionalExamples ?? [];
+    const sideLabel = partner ? "Perfective" : "Imperfective";
+    const selected = partner ? partnerApproved(card) : primaryApproved(card);
+    const extraFields = extras.map((item, index) => `<div class="extra-example"><div class="extra-example-heading"><label>Example ${index + 2}</label><button class="remove-example" type="button" data-pair-remove-example="${card.id}" data-pair-side="${side}" data-example-index="${index}" aria-label="Remove example ${index + 2}">−</button></div><div class="field-row"><input data-pair-extra-example="${card.id}" data-pair-side="${side}" data-example-index="${index}" value="${esc(item.example)}" /><button class="copy-icon-button" type="button" data-copy-pair-extra-example="${card.id}" data-pair-side="${side}" data-example-index="${index}" data-copy-tooltip="Copy to clipboard" aria-label="Copy example ${index + 2}"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="11" height="11" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></button></div><small>${esc(item.exampleTranslation)}</small></div>`).join("");
+    return `<section class="aspect-editor ${aspect}"><header><span>${sideLabel}</span><strong>${esc(term)}</strong></header><div class="aspect-fields"><div><label>Meaning</label><input data-pair-field="${card.id}" data-pair-side="${side}" data-pair-property="${partner ? "aspectTranslation" : "translation"}" value="${esc(translation)}" /></div><div><label>Verb case cue</label><input data-pair-field="${card.id}" data-pair-side="${side}" data-pair-property="${partner ? "aspectCasePrompt" : "casePrompt"}" placeholder="кому? чему? · dative" value="${esc(casePrompt)}" /></div><div class="wide"><label>Example</label><div class="field-row"><input data-pair-field="${card.id}" data-pair-side="${side}" data-pair-property="${partner ? "aspectExample" : "example"}" value="${esc(example)}" /><button class="copy-icon-button" type="button" data-copy-pair-example="${card.id}" data-pair-side="${side}" data-copy-tooltip="Copy to clipboard" aria-label="Copy example sentence"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="11" height="11" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0 2 2h2"/></svg></button></div><small>${esc(exampleTranslation)}</small>${extraFields}<button class="add-example" type="button" data-pair-add-example="${card.id}" data-pair-side="${side}"><span>+</span> Add another example</button>${conjugationTable(partner ? card.aspectConjugation : card.conjugation)}</div></div><footer><label class="switch"><input type="checkbox" data-aspect-approve="${card.id}" data-aspect-side="${side}" ${selected ? "checked" : ""}/><span></span> Accept this card</label></footer></section>`;
+  };
   const details = isPhraseCard(card)
     ? `<div><label>Meaning</label><input data-id="${card.id}" data-field="translation" value="${esc(card.translation)}" /></div><div class="wide">${exampleField}${exampleControls}</div>`
+    : isPair ? `<div class="verb-pair-editors">${pairEditor("primary")}${pairEditor("partner")}</div>`
     : `<div><label>Meaning</label><input data-id="${card.id}" data-field="translation" value="${esc(card.translation)}" /></div>${isVerb ? `<div><label>${hasBothAspects ? "Aspect" : "Aspect pair"}</label><input class="${needsReview(card) ? "uncertain" : ""}" data-id="${card.id}" data-field="aspect" value="${esc(hasBothAspects ? "imperfective & perfective · same form" : card.aspect)}" ${hasBothAspects ? "readonly" : ""} /></div><div><label>Verb case cue</label><input data-id="${card.id}" data-field="casePrompt" placeholder="кого? что? · accusative" value="${esc(card.casePrompt ?? "")}" /></div>` : ""}<div class="wide">${exampleField}${exampleControls}${conjugation}</div>`;
   const acceptControl = `<label class="switch card-approve"><input type="checkbox" data-approve="${card.id}" ${card.approved ? "checked" : ""}/><span></span> Accept</label>`;
-  const actions = `${issues.length ? `<button class="card-info-button" type="button" data-card-info="${card.id}" aria-label="Show issue details for ${esc(card.term)}">i</button>` : ""}<button class="preview-card-button" type="button" data-preview="${card.id}" aria-label="Preview ${esc(card.term)} as an Anki card" title="Preview Anki card"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.7"/></svg></button><button class="dismiss" type="button" data-dismiss="${card.id}" aria-label="Dismiss ${esc(card.term)}">Dismiss</button>${card.approved ? acceptControl : ""}`;
-  return `<article class="card ${card.approved ? "accepted-card" : ""}" aria-label="${esc(card.term)} card">
-    <div class="card-top"><div class="term">${audioControl}<h3>${esc(card.term)}</h3>${copyButton("term", `Copy ${card.term}`)}<span>${esc(partOfSpeechLabel(card))}</span>${hasBothAspects ? `<span class="aspect-both">both aspects</span>` : ""}${gender ? `<span class="gender ${gender.kind}" title="${gender.kind}">${gender.label}</span>` : ""}${hasStress(card.term) ? `<span class="stress">stress marked</span>` : ""}</div><div class="card-actions">${actions}</div></div>
-    ${card.approved ? "" : `${lookupNotice}<div class="card-body">${details}</div><div class="card-bottom"><div class="media-actions"><button class="media-action" type="button" data-open-image="${card.id}">Image</button>${card.imageUrl || card.imagePreviewUrl ? `<button class="media-action remove-media" type="button" data-remove-image="${card.id}">Remove image</button>` : ""}<button class="media-action" type="button" data-open-audio="${card.id}">Audio</button></div><span class="source">${isVerbPair(card) ? "Verb pair · 2 Anki cards" : hasBothAspects ? "Two aspects · 1 Anki card" : isPhraseCard(card) ? `${entryKindLabel(cardKind(card))} card` : "Vocabulary card"}</span>${acceptControl}</div>`}
+  const actions = `${issues.length ? `<button class="card-info-button" type="button" data-card-info="${card.id}" aria-label="Show issue details for ${esc(card.term)}">i</button>` : ""}<button class="preview-card-button" type="button" data-preview="${card.id}" aria-label="Preview ${esc(card.term)} as an Anki card" title="Preview Anki card"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.7"/></svg></button><button class="dismiss" type="button" data-dismiss="${card.id}" aria-label="Dismiss ${esc(card.term)}">Dismiss</button>${card.approved && !isPair ? acceptControl : ""}`;
+  const compact = card.approved && !isPair;
+  return `<article class="card ${compact ? "accepted-card" : ""}" aria-label="${esc(card.term)} card">
+    <div class="card-top"><div class="term">${audioControl}<h3>${esc(card.term)}</h3>${copyButton("term", `Copy ${card.term}`)}<span>${isPair ? "verb pair" : esc(partOfSpeechLabel(card))}</span>${hasBothAspects ? `<span class="aspect-both">both aspects</span>` : ""}${gender ? `<span class="gender ${gender.kind}" title="${gender.kind}">${gender.label}</span>` : ""}${hasStress(card.term) ? `<span class="stress">stress marked</span>` : ""}</div><div class="card-actions">${actions}</div></div>
+    ${compact ? "" : `${lookupNotice}<div class="card-body ${isPair ? "verb-pair-body" : ""}">${details}</div><div class="card-bottom"><div class="media-actions"><button class="media-action" type="button" data-open-image="${card.id}">Image</button>${card.imageUrl || card.imagePreviewUrl ? `<button class="media-action remove-media" type="button" data-remove-image="${card.id}">Remove image</button>` : ""}<button class="media-action" type="button" data-open-audio="${card.id}">Audio</button></div><span class="source">${isPair ? `${Number(primaryApproved(card)) + Number(partnerApproved(card))} of 2 aspect cards selected` : hasBothAspects ? "Two aspects · 1 Anki card" : isPhraseCard(card) ? `${entryKindLabel(cardKind(card))} card` : "Vocabulary card"}</span>${isPair ? "" : acceptControl}</div>`}
   </article>`;
 }
 
@@ -337,10 +364,11 @@ function previewTemplate(card: Card) {
   const remoteAudioUrl = previewVariant === "pair" ? card.aspectAudioUrl : card.audioUrl;
   const audioUrl = previewVariant === "pair" ? card.aspectAudioPreviewUrl : card.audioPreviewUrl;
   const audioCacheKey = `${card.id}-${previewVariant === "pair" ? "partner" : "primary"}`;
-  const casePrompt = card.partOfSpeech.includes("verb") ? card.casePrompt : "";
+  const translation = previewVariant === "pair" && isPair ? card.aspectTranslation ?? card.translation : card.translation;
+  const casePrompt = card.partOfSpeech.includes("verb") ? previewVariant === "pair" && isPair ? card.aspectCasePrompt ?? "" : card.casePrompt : "";
   const conjugation = previewVariant === "pair" ? card.aspectConjugation : card.conjugation;
   const examples = (previewVariant === "pair"
-    ? [{ example: card.aspectExample ?? "", exampleTranslation: card.aspectExampleTranslation ?? "" }]
+    ? [{ example: card.aspectExample ?? "", exampleTranslation: card.aspectExampleTranslation ?? "" }, ...(card.aspectAdditionalExamples ?? [])]
     : [{ example: card.example, exampleTranslation: card.exampleTranslation }, ...(card.additionalExamples ?? [])])
     .filter((item) => item.example.trim() || item.exampleTranslation.trim())
     .map((item, index) => `<div class="anki-example ${index ? "additional" : ""}">${esc(item.example)}</div><div class="anki-example-translation">${esc(item.exampleTranslation)}</div>`).join("");
@@ -351,7 +379,7 @@ function previewTemplate(card: Card) {
         <article class="anki-card ${previewBack ? "back" : "front"}">
           ${card.imagePreviewUrl ? `<img class="anki-image" src="${esc(card.imagePreviewUrl)}" alt="Selected card image" />` : ""}<div class="anki-term">${esc(displayTerm)}</div>
           ${isPair || hasBothAspects ? `<div class="anki-own-aspect ${ownAspectClass}">${esc(ownAspect)} verb</div>` : ""}
-          ${!previewBack ? `${audioUrl ? `<audio class="anki-audio" controls preload="metadata" src="${esc(audioUrl)}">Pronunciation audio</audio>` : remoteAudioUrl && isTauri && audioCacheQueue.has(audioCacheKey) ? `<div class="anki-no-audio">Caching pronunciation…</div>` : remoteAudioUrl && !isTauri ? `<audio class="anki-audio" controls preload="metadata" src="${esc(remoteAudioUrl)}">Pronunciation audio</audio>` : `<div class="anki-no-audio">Pronunciation will be added when available.</div>`}<div class="anki-meta">${esc(card.partOfSpeech)}</div>` : `<hr /><div class="anki-translation">${esc(card.translation)}</div>${casePrompt ? `<div class="anki-case">${esc(casePrompt)}</div>` : ""}${isPair ? `<div class="anki-partner ${partnerAspect}"><span>${esc(partnerAspect)} partner</span><strong>${esc(pairedTerm)}</strong></div>` : ""}${examples}${conjugationTable(conjugation, "anki-conjugation")}`}
+          ${!previewBack ? `${audioUrl ? `<audio class="anki-audio" controls preload="metadata" src="${esc(audioUrl)}">Pronunciation audio</audio>` : remoteAudioUrl && isTauri && audioCacheQueue.has(audioCacheKey) ? `<div class="anki-no-audio">Caching pronunciation…</div>` : remoteAudioUrl && !isTauri ? `<audio class="anki-audio" controls preload="metadata" src="${esc(remoteAudioUrl)}">Pronunciation audio</audio>` : `<div class="anki-no-audio">Pronunciation will be added when available.</div>`}<div class="anki-meta">${esc(card.partOfSpeech)}</div>` : `<hr /><div class="anki-translation">${esc(translation)}</div>${casePrompt ? `<div class="anki-case">${esc(casePrompt)}</div>` : ""}${isPair ? `<div class="anki-partner ${partnerAspect}"><span>${esc(partnerAspect)} partner</span><strong>${esc(pairedTerm)}</strong></div>` : ""}${examples}${conjugationTable(conjugation, "anki-conjugation")}`}
         </article>
       </div>
       <footer class="preview-footer"><button class="primary" id="flip-preview">${previewBack ? "Front" : "Back"}</button></footer>
@@ -445,6 +473,12 @@ function bindEvents() {
     if (card) (card as unknown as Record<string, string>)[input.dataset.field!] = input.value;
     saveState();
   }));
+  document.querySelectorAll<HTMLInputElement>("[data-pair-field]").forEach((input) => input.addEventListener("change", () => {
+    const card = cards.find((item) => item.id === input.dataset.pairField);
+    const property = input.dataset.pairProperty;
+    if (card && property) (card as unknown as Record<string, string>)[property] = input.value;
+    saveState();
+  }));
   document.querySelectorAll<HTMLInputElement>("[data-extra-example]").forEach((input) => input.addEventListener("change", () => {
     const card = cards.find((item) => item.id === input.dataset.extraExample);
     const index = Number(input.dataset.exampleIndex);
@@ -464,9 +498,38 @@ function bindEvents() {
     card.additionalExamples.splice(index, 1);
     saveState(); render();
   }));
+  document.querySelectorAll<HTMLInputElement>("[data-pair-extra-example]").forEach((input) => input.addEventListener("change", () => {
+    const card = cards.find((item) => item.id === input.dataset.pairExtraExample);
+    const index = Number(input.dataset.exampleIndex);
+    const list = input.dataset.pairSide === "partner" ? card?.aspectAdditionalExamples : card?.additionalExamples;
+    if (list?.[index]) list[index].example = input.value;
+    saveState();
+  }));
+  document.querySelectorAll<HTMLButtonElement>("[data-pair-add-example]").forEach((button) => button.addEventListener("click", () => {
+    const card = cards.find((item) => item.id === button.dataset.pairAddExample);
+    if (!card) return;
+    if (button.dataset.pairSide === "partner") (card.aspectAdditionalExamples ??= []).push({ example: "", exampleTranslation: "" });
+    else (card.additionalExamples ??= []).push({ example: "", exampleTranslation: "" });
+    saveState(); render();
+  }));
+  document.querySelectorAll<HTMLButtonElement>("[data-pair-remove-example]").forEach((button) => button.addEventListener("click", () => {
+    const card = cards.find((item) => item.id === button.dataset.pairRemoveExample);
+    if (!card) return;
+    const list = button.dataset.pairSide === "partner" ? card.aspectAdditionalExamples : card.additionalExamples;
+    list?.splice(Number(button.dataset.exampleIndex), 1);
+    saveState(); render();
+  }));
   document.querySelectorAll<HTMLInputElement>("[data-approve]").forEach((input) => input.addEventListener("change", () => {
     const card = cards.find((item) => item.id === input.dataset.approve);
     if (card) card.approved = input.checked;
+    render();
+  }));
+  document.querySelectorAll<HTMLInputElement>("[data-aspect-approve]").forEach((input) => input.addEventListener("change", () => {
+    const card = cards.find((item) => item.id === input.dataset.aspectApprove);
+    if (!card) return;
+    if (input.dataset.aspectSide === "partner") card.aspectApproved = input.checked;
+    else card.primaryApproved = input.checked;
+    card.approved = primaryApproved(card) || partnerApproved(card);
     render();
   }));
   document.querySelectorAll<HTMLButtonElement>("[data-copy-card]").forEach((button) => button.addEventListener("click", (event) => {
@@ -479,6 +542,19 @@ function bindEvents() {
     event.stopPropagation();
     const card = cards.find((item) => item.id === button.dataset.copyExtraExample);
     const text = card?.additionalExamples?.[Number(button.dataset.exampleIndex)]?.example;
+    if (text) void copyCardText(text, button);
+  }));
+  document.querySelectorAll<HTMLButtonElement>("[data-copy-pair-example]").forEach((button) => button.addEventListener("click", (event) => {
+    event.stopPropagation();
+    const card = cards.find((item) => item.id === button.dataset.copyPairExample);
+    const text = button.dataset.pairSide === "partner" ? card?.aspectExample : card?.example;
+    if (text) void copyCardText(text, button);
+  }));
+  document.querySelectorAll<HTMLButtonElement>("[data-copy-pair-extra-example]").forEach((button) => button.addEventListener("click", (event) => {
+    event.stopPropagation();
+    const card = cards.find((item) => item.id === button.dataset.copyPairExtraExample);
+    const list = button.dataset.pairSide === "partner" ? card?.aspectAdditionalExamples : card?.additionalExamples;
+    const text = list?.[Number(button.dataset.exampleIndex)]?.example;
     if (text) void copyCardText(text, button);
   }));
   document.querySelectorAll<HTMLButtonElement>("[data-card-info]").forEach((button) => button.addEventListener("click", (event) => {
@@ -550,7 +626,7 @@ function bindEvents() {
     deckName = (event.target as HTMLInputElement).value.trim() || "Default";
     saveState();
   });
-  document.querySelector("#approve-all")?.addEventListener("click", () => { cards.filter(isHighConfidence).forEach((card) => card.approved = true); toast = "High-confidence cards accepted."; render(); });
+  document.querySelector("#approve-all")?.addEventListener("click", () => { cards.filter(isHighConfidence).forEach((card) => { card.approved = true; if (isVerbPair(card)) { card.primaryApproved = true; card.aspectApproved = true; } }); toast = "High-confidence cards accepted."; render(); });
   document.querySelector("#export-json")?.addEventListener("click", () => { void exportDraft(); });
   document.querySelector("#send-anki")?.addEventListener("click", sendToAnki);
 }
@@ -776,7 +852,7 @@ async function exportDraft() {
 }
 
 async function sendToAnki() {
-  const approved = cards.filter((card) => card.approved);
+  const approved = cards.filter(selectedForExport);
   if (!approved.length) { toast = "No cards were accepted. Accept one or more cards before sending to Anki."; render(); return; }
   if (!isTauri) { toast = "Preview mode: launch through Tauri to send cards to Anki."; render(); return; }
   try {
@@ -796,7 +872,14 @@ async function sendToAnki() {
       ankiCardCount: added,
       cards: approved.map(storedCard),
     }, ...history];
-    cards = cards.filter((card) => !card.approved);
+    cards = cards.flatMap((card) => {
+      if (!selectedForExport(card)) return [card];
+      if (!isVerbPair(card) || (primaryApproved(card) && partnerApproved(card))) return [];
+      if (primaryApproved(card)) {
+        return [{ ...card, id: `${card.id}-partner-${Date.now()}`, term: card.aspect, translation: card.aspectTranslation ?? card.translation, casePrompt: card.aspectCasePrompt ?? "", aspect: "—", aspectType: "", audioUrl: card.aspectAudioUrl, audioPreviewUrl: card.aspectAudioPreviewUrl, example: card.aspectExample ?? "", exampleTranslation: card.aspectExampleTranslation ?? "", conjugation: card.aspectConjugation, additionalExamples: card.aspectAdditionalExamples, aspectTranslation: undefined, aspectCasePrompt: undefined, aspectExample: undefined, aspectExampleTranslation: undefined, aspectConjugation: undefined, aspectAdditionalExamples: undefined, aspectAudioUrl: undefined, aspectAudioPreviewUrl: undefined, approved: false, primaryApproved: undefined, aspectApproved: undefined }];
+      }
+      return [{ ...card, id: `${card.id}-primary-${Date.now()}`, aspect: "—", aspectType: "", aspectTranslation: undefined, aspectCasePrompt: undefined, aspectExample: undefined, aspectExampleTranslation: undefined, aspectConjugation: undefined, aspectAdditionalExamples: undefined, aspectAudioUrl: undefined, aspectAudioPreviewUrl: undefined, approved: false, primaryApproved: undefined, aspectApproved: undefined }];
+    });
     filter = "history";
     toast = `${added} card${added === 1 ? "" : "s"} sent to Anki and saved to history.`;
   } catch (error) {

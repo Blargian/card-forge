@@ -51,6 +51,18 @@ main > *, .workspace, .review-panel, .card-list { min-width: 0; }
 .accepted-card .card-top { min-height: 27px; }
 .accepted-card .card-actions { gap: 10px; }
 .accepted-card .card-approve { margin-left: 2px; }
+.verb-pair-body { display: block; }
+.verb-pair-editors { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.aspect-editor { background: #fbfcfa; border: 1px solid #e0e6de; border-radius: 9px; min-width: 0; overflow: hidden; }
+.aspect-editor > header { align-items: baseline; border-bottom: 1px solid #e8ece6; display: flex; gap: 8px; padding: 11px 12px; }
+.aspect-editor > header span { font: 9px "DM Mono", monospace; letter-spacing: .04em; text-transform: uppercase; }
+.aspect-editor.imperfective > header span { color: #b43c43; }
+.aspect-editor.perfective > header span { color: #2669b5; }
+.aspect-editor > header strong { color: #22352a; font: 600 18px Fraunces, serif; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aspect-fields { display: grid; gap: 10px; padding: 12px; }
+.aspect-fields .wide { min-width: 0; }
+.aspect-editor footer { align-items: center; border-top: 1px solid #e8ece6; display: flex; justify-content: flex-end; padding: 10px 12px; }
+@media (max-width: 980px) { .verb-pair-editors { grid-template-columns: 1fr; } }
 .card-approve { flex: 0 0 auto; }
 
 /* Keep copy feedback inside the review scroller instead of clipping it above a card. */

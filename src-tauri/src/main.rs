@@ -40,6 +40,8 @@ struct VerbConjugation {
 struct VerbDetails {
     example: Option<(String, String)>,
     conjugation: Option<VerbConjugation>,
+    translation: String,
+    case_prompt: String,
 }
 
 #[derive(Clone, Deserialize)]
@@ -53,6 +55,10 @@ struct Card {
     case_prompt: String,
     aspect: String,
     aspect_type: String,
+    #[serde(default)]
+    aspect_translation: String,
+    #[serde(default)]
+    aspect_case_prompt: String,
     audio_url: Option<String>,
     aspect_audio_url: Option<String>,
     image_url: Option<String>,
@@ -68,6 +74,14 @@ struct Card {
     aspect_conjugation: Option<VerbConjugation>,
     #[serde(default)]
     additional_examples: Vec<ExtraExample>,
+    #[serde(default)]
+    aspect_additional_examples: Vec<ExtraExample>,
+    #[serde(default)]
+    approved: bool,
+    #[serde(default)]
+    primary_approved: Option<bool>,
+    #[serde(default)]
+    aspect_approved: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -110,6 +124,10 @@ struct Enrichment {
     case_prompt: String,
     aspect: String,
     aspect_type: String,
+    #[serde(default)]
+    aspect_translation: String,
+    #[serde(default)]
+    aspect_case_prompt: String,
     audio_url: Option<String>,
     aspect_audio_url: Option<String>,
     example: String,
@@ -132,7 +150,7 @@ fn enrichment_cache_path(app: &AppHandle, lookup: &str) -> Result<std::path::Pat
         .path()
         .app_cache_dir()
         .map_err(|_| "Could not find Card Forge’s local dictionary cache.".to_string())?
-        .join("dictionary");
+        .join("dictionary-v2");
     std::fs::create_dir_all(&directory)
         .map_err(|_| "Could not create Card Forge’s local dictionary cache.".to_string())?;
     Ok(directory.join(format!("{}.json", cache_key)))
@@ -570,6 +588,73 @@ fn case_prompt(info: &str) -> String {
     String::new()
 }
 
+fn wiktionary_case_prompt(source: &str) -> String {
+    // Russian Wiktionary documents government in `упр` templates and, for
+    // some entries, at the start of the definition (e.g. `чему.; ...`).
+    // Limit parsing to the Russian section so another language cannot leak a
+    // coincidental case word into the card.
+    let russian = source
+        .split("{{-ru-}}")
+        .nth(1)
+        .unwrap_or(source)
+        .split("\n==")
+        .next()
+        .unwrap_or(source);
+    let mut cues = String::new();
+    for fragment in russian.split("{{упр|").skip(1) {
+        if let Some((template, _)) = fragment.split_once("}}") {
+            cues.push_str(template);
+            cues.push(' ');
+        }
+    }
+    for fragment in russian.split("|значение=").skip(1) {
+        let definition = fragment.split(['|', '}']).next().unwrap_or_default();
+        cues.push_str(definition);
+        cues.push(' ');
+    }
+    let normalized = cues.to_lowercase();
+    let tokens = normalized
+        .split(|character: char| !character.is_alphabetic())
+        .filter(|token| !token.is_empty())
+        .collect::<Vec<_>>();
+    let has = |token: &str| tokens.iter().any(|value| *value == token);
+    let mut cases = Vec::new();
+    let add_case = |cases: &mut Vec<(&str, &str)>, name, questions, matches: bool| {
+        if matches && !cases.iter().any(|(existing, _)| *existing == name) {
+            cases.push((name, questions));
+        }
+    };
+    add_case(&mut cases, "genitive", "кого? чего?", has("чего") || has("род"));
+    add_case(&mut cases, "dative", "кому? чему?", has("кому") || has("чему") || has("дат"));
+    add_case(&mut cases, "accusative", "кого? что?", has("что") || has("вин"));
+    add_case(&mut cases, "instrumental", "кем? чем?", has("кем") || has("чем") || has("твор"));
+    add_case(&mut cases, "prepositional", "о ком? о чём?", (has("о") && (has("ком") || has("чём"))) || has("предл"));
+    cases
+        .into_iter()
+        .map(|(name, questions)| format!("{} · {}", questions, name))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+async fn wiktionary_government(lookup: &str) -> String {
+    let mut url = match reqwest::Url::parse("https://ru.wiktionary.org/w/index.php") {
+        Ok(url) => url,
+        Err(_) => return String::new(),
+    };
+    url.query_pairs_mut()
+        .append_pair("title", lookup)
+        .append_pair("action", "raw");
+    let response = match http_client().get(url).send().await {
+        Ok(response) if response.status().is_success() => response,
+        _ => return String::new(),
+    };
+    response
+        .text()
+        .await
+        .map(|source| wiktionary_case_prompt(&source))
+        .unwrap_or_default()
+}
+
 fn text_between<'a>(value: &'a str, start: &str, end: &str) -> Option<&'a str> {
     value.split_once(start)?.1.split_once(end).map(|(text, _)| text)
 }
@@ -627,6 +712,8 @@ async fn kaikki_enrichment(lookup: &str) -> Option<Enrichment> {
         case_prompt: String::new(),
         aspect: String::new(),
         aspect_type: String::new(),
+        aspect_translation: String::new(),
+        aspect_case_prompt: String::new(),
         audio_url: None,
         aspect_audio_url: None,
         example: String::new(),
@@ -816,12 +903,22 @@ async fn openrussian_verb_details_for(lookup: &str) -> VerbDetails {
     else {
         return fallback().await;
     };
+    let translation = translation_list(word);
+    let source_info = word
+        .get("translations")
+        .and_then(Value::as_array)
+        .and_then(|translations| translations.first())
+        .and_then(|translation| translation.get("info"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     VerbDetails {
         example: match direct_openrussian_example(word) {
             Some(example) => Some(example),
             None => tatoeba_example(lookup).await,
         },
         conjugation: openrussian_conjugation(word),
+        translation,
+        case_prompt: case_prompt(source_info),
     }
 }
 
@@ -931,6 +1028,8 @@ async fn enrich_openrussian(app: AppHandle, term: String) -> Result<Option<Enric
     } else {
         openrussian_verb_details_for(&partner_lookup).await
     };
+    let primary_wiktionary_case = wiktionary_government(&lookup).await;
+    let partner_wiktionary_case = wiktionary_government(&partner_lookup).await;
     let (mut aspect_example, mut aspect_example_translation) = partner_details.example.unwrap_or_default();
     if aspect_example == example {
         aspect_example.clear();
@@ -945,12 +1044,15 @@ async fn enrich_openrussian(app: AppHandle, term: String) -> Result<Option<Enric
         translation,
         part_of_speech: part_of_speech(word),
         case_prompt: if word_type == "verb" {
-            case_prompt(source_info)
+            let from_wiktionary = primary_wiktionary_case;
+            if from_wiktionary.is_empty() { case_prompt(source_info) } else { from_wiktionary }
         } else {
             String::new()
         },
         aspect,
         aspect_type: aspect_type.to_owned(),
+        aspect_translation: partner_details.translation.clone(),
+        aspect_case_prompt: if partner_wiktionary_case.is_empty() { partner_details.case_prompt.clone() } else { partner_wiktionary_case },
         audio_url: pronunciation_url(accented, word.get("id").and_then(Value::as_i64)),
         aspect_audio_url: partner.and_then(|partner| {
             pronunciation_url(
@@ -1111,6 +1213,8 @@ fn anki_note(
     card: &Card,
     deck_name: &str,
     term: &str,
+    translation: &str,
+    case_prompt: &str,
     aspect_label: &str,
     aspect_class: &str,
     aspect_pair: &str,
@@ -1119,26 +1223,22 @@ fn anki_note(
     example: &str,
     example_translation: &str,
     conjugation: Option<&VerbConjugation>,
-    include_additional_examples: bool,
+    additional_examples: &[ExtraExample],
     id_suffix: &str,
 ) -> Value {
     let (examples, example_translations) = examples_for_anki(
         example,
         example_translation,
-        if include_additional_examples {
-            &card.additional_examples
-        } else {
-            &[]
-        },
+        additional_examples,
     );
     json!({
         "deckName": deck_name,
         "modelName": MODEL_NAME,
         "fields": {
             "Term": term,
-            "Translation": card.translation,
+            "Translation": translation,
             "PartOfSpeech": card.part_of_speech,
-            "CasePrompt": card.case_prompt,
+            "CasePrompt": case_prompt,
             "Aspect": aspect_label,
             "AspectClass": aspect_class,
             "AspectPair": aspect_pair,
@@ -1563,53 +1663,24 @@ async fn send_to_anki(
         let is_verb_pair = card.part_of_speech.to_lowercase().contains("verb")
             && !card.aspect.trim().is_empty()
             && card.aspect != "—";
+        let primary_selected = card.primary_approved.unwrap_or(card.approved);
+        let partner_selected = card.aspect_approved.unwrap_or(card.approved);
         if is_verb_pair {
-            let primary_audio =
-                copy_cached_audio_to_anki(&app, &card.id, card.audio_url.as_deref(), "-primary")
-                    .await?;
-            let partner_audio = copy_cached_audio_to_anki(
-                &app,
-                &card.id,
-                card.aspect_audio_url.as_deref(),
-                "-partner",
-            )
-            .await?;
             let partner_type = if card.aspect_type == "imperfective" {
                 "perfective"
             } else {
                 "imperfective"
             };
-            notes.push(anki_note(
-                card,
-                &deck_name,
-                &card.term,
-                &card.aspect_type,
-                &card.aspect_type,
-                &card.aspect,
-                &primary_audio,
-                &image,
-                &card.example,
-                &card.example_translation,
-                card.conjugation.as_ref(),
-                true,
-                "::primary",
-            ));
-            notes.push(anki_note(
-                card,
-                &deck_name,
-                &card.aspect,
-                partner_type,
-                partner_type,
-                &card.term,
-                &partner_audio,
-                &image,
-                &card.aspect_example,
-                &card.aspect_example_translation,
-                card.aspect_conjugation.as_ref(),
-                false,
-                "::partner",
-            ));
-        } else {
+            if primary_selected {
+                let primary_audio = copy_cached_audio_to_anki(&app, &card.id, card.audio_url.as_deref(), "-primary").await?;
+                notes.push(anki_note(card, &deck_name, &card.term, &card.translation, &card.case_prompt, &card.aspect_type, &card.aspect_type, &card.aspect, &primary_audio, &image, &card.example, &card.example_translation, card.conjugation.as_ref(), &card.additional_examples, "::primary"));
+            }
+            if partner_selected {
+                let partner_audio = copy_cached_audio_to_anki(&app, &card.id, card.aspect_audio_url.as_deref(), "-partner").await?;
+                let partner_translation = if card.aspect_translation.trim().is_empty() { &card.translation } else { &card.aspect_translation };
+                notes.push(anki_note(card, &deck_name, &card.aspect, partner_translation, &card.aspect_case_prompt, partner_type, partner_type, &card.term, &partner_audio, &image, &card.aspect_example, &card.aspect_example_translation, card.aspect_conjugation.as_ref(), &card.aspect_additional_examples, "::partner"));
+            }
+        } else if primary_selected {
             // Frontend caching consistently treats every main-word recording as
             // the primary pronunciation. Reuse that filename for single-form
             // cards as well, instead of looking for a second, empty-suffix file.
@@ -1629,6 +1700,8 @@ async fn send_to_anki(
                 card,
                 &deck_name,
                 &card.term,
+                &card.translation,
+                &card.case_prompt,
                 aspect_label,
                 aspect_class,
                 "",
@@ -1637,7 +1710,7 @@ async fn send_to_anki(
                 &card.example,
                 &card.example_translation,
                 card.conjugation.as_ref(),
-                true,
+                &card.additional_examples,
                 "",
             ));
         }
@@ -1729,6 +1802,17 @@ mod tests {
         assert_eq!(
             case_prompt("with the instrumental case"),
             "кем? чем? · instrumental"
+        );
+    }
+
+    #[test]
+    fn reads_wiktionary_government_per_entry() {
+        let source = "== {{-ru-}} ==\n|значение=чему.; причинять ущерб\n";
+        assert_eq!(wiktionary_case_prompt(source), "кому? чему? · dative");
+        let source = "== {{-ru-}} ==\n{{упр|на|кого (что)|против|кого (чего)}}";
+        assert_eq!(
+            wiktionary_case_prompt(source),
+            "кого? чего? · genitive; кого? что? · accusative"
         );
     }
 
