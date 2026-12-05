@@ -284,7 +284,7 @@ function cardTemplate(card: Card) {
   const actions = `${issues.length ? `<button class="card-info-button" type="button" data-card-info="${card.id}" aria-label="Show issue details for ${esc(card.term)}">i</button>` : ""}<button class="preview-card-button" type="button" data-preview="${card.id}" aria-label="Preview ${esc(card.term)} as an Anki card" title="Preview Anki card"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.7"/></svg></button><button class="dismiss" type="button" data-dismiss="${card.id}" aria-label="Dismiss ${esc(card.term)}">Dismiss</button>${card.approved ? acceptControl : ""}`;
   return `<article class="card ${card.approved ? "accepted-card" : ""}" aria-label="${esc(card.term)} card">
     <div class="card-top"><div class="term">${audioControl}<h3>${esc(card.term)}</h3>${copyButton("term", `Copy ${card.term}`)}<span>${esc(partOfSpeechLabel(card))}</span>${hasBothAspects ? `<span class="aspect-both">both aspects</span>` : ""}${gender ? `<span class="gender ${gender.kind}" title="${gender.kind}">${gender.label}</span>` : ""}${hasStress(card.term) ? `<span class="stress">stress marked</span>` : ""}</div><div class="card-actions">${actions}</div></div>
-    ${card.approved ? "" : `${lookupNotice}<div class="card-body">${details}</div><div class="card-bottom"><div class="media-actions"><button class="media-action" type="button" data-open-image="${card.id}">Image</button><button class="media-action" type="button" data-open-audio="${card.id}">Audio</button></div><span class="source">${isVerbPair(card) ? "Verb pair · 2 Anki cards" : hasBothAspects ? "Two aspects · 1 Anki card" : isPhraseCard(card) ? `${entryKindLabel(cardKind(card))} card` : "Vocabulary card"}</span>${acceptControl}</div>`}
+    ${card.approved ? "" : `${lookupNotice}<div class="card-body">${details}</div><div class="card-bottom"><div class="media-actions"><button class="media-action" type="button" data-open-image="${card.id}">Image</button>${card.imageUrl || card.imagePreviewUrl ? `<button class="media-action remove-media" type="button" data-remove-image="${card.id}">Remove image</button>` : ""}<button class="media-action" type="button" data-open-audio="${card.id}">Audio</button></div><span class="source">${isVerbPair(card) ? "Verb pair · 2 Anki cards" : hasBothAspects ? "Two aspects · 1 Anki card" : isPhraseCard(card) ? `${entryKindLabel(cardKind(card))} card` : "Vocabulary card"}</span>${acceptControl}</div>`}
   </article>`;
 }
 
@@ -500,6 +500,15 @@ function bindEvents() {
     if (audioUrl) { const audio = new Audio(audioUrl); void audio.play(); }
   }));
   document.querySelectorAll<HTMLButtonElement>("[data-open-image]").forEach((button) => button.addEventListener("click", () => { void openImagePicker(button.dataset.openImage!); }));
+  document.querySelectorAll<HTMLButtonElement>("[data-remove-image]").forEach((button) => button.addEventListener("click", () => {
+    const card = cards.find((item) => item.id === button.dataset.removeImage);
+    if (!card) return;
+    card.imageUrl = undefined;
+    card.imagePreviewUrl = undefined;
+    card.imageError = undefined;
+    toast = "Image removed from this card.";
+    render();
+  }));
   document.querySelectorAll<HTMLButtonElement>("[data-open-audio]").forEach((button) => button.addEventListener("click", () => { audioPickerCardId = button.dataset.openAudio!; render(); }));
   document.querySelectorAll<HTMLButtonElement>("[data-dialog-file-picker]").forEach((button) => button.addEventListener("click", () => {
     document.querySelector<HTMLInputElement>(`#dialog-upload-${button.dataset.dialogFilePicker}`)?.click();
