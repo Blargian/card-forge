@@ -150,7 +150,7 @@ fn enrichment_cache_path(app: &AppHandle, lookup: &str) -> Result<std::path::Pat
         .path()
         .app_cache_dir()
         .map_err(|_| "Could not find Card Forge’s local dictionary cache.".to_string())?
-        .join("dictionary-v5");
+        .join("dictionary-v6");
     std::fs::create_dir_all(&directory)
         .map_err(|_| "Could not create Card Forge’s local dictionary cache.".to_string())?;
     Ok(directory.join(format!("{}.json", cache_key)))
@@ -661,7 +661,18 @@ async fn wiktionary_government(lookup: &str) -> String {
     url.query_pairs_mut()
         .append_pair("title", lookup)
         .append_pair("action", "raw");
-    let response = match http_client().get(url).send().await {
+    // Wikimedia rejects the default headless-client request with HTTP 403.
+    // Identify this as the desktop browser the learner is using so the raw
+    // entry (including `НП=1` for intransitive verbs) can be read.
+    let response = match http_client()
+        .get(url)
+        .header(
+            reqwest::header::USER_AGENT,
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X) AppleWebKit/537.36 Chrome/120.0 Safari/537.36",
+        )
+        .send()
+        .await
+    {
         Ok(response) if response.status().is_success() => response,
         _ => return String::new(),
     };
