@@ -220,7 +220,10 @@ function saveState() {
   }
 }
 
-function render() {
+function render(preserveReviewScroll = true) {
+  const reviewScrollTop = preserveReviewScroll
+    ? document.querySelector<HTMLElement>(".card-list")?.scrollTop ?? 0
+    : 0;
   saveState();
   const shown = visibleCards();
   const approved = cards.reduce((count, card) => count + acceptedAspectCount(card), 0);
@@ -271,6 +274,10 @@ function render() {
     ${toast ? `<div class="toast" role="status">${toast === "Draft downloaded." && draftDownloadPath ? `<button class="toast-message" id="reveal-draft" type="button">${esc(toast)}</button>` : `<span>${esc(toast)}</span>`}<button id="dismiss-toast" type="button" aria-label="Dismiss message">×</button></div>` : ""}
   `;
   bindEvents();
+  if (preserveReviewScroll) {
+    const reviewList = document.querySelector<HTMLElement>(".card-list");
+    if (reviewList) reviewList.scrollTop = reviewScrollTop;
+  }
 }
 
 function cardTemplate(card: Card) {
@@ -307,8 +314,10 @@ function cardTemplate(card: Card) {
     : isPair ? `<div class="verb-pair-editors">${pairEditor("primary")}${pairEditor("partner")}</div>`
     : `<div><label>Meaning</label><input data-id="${card.id}" data-field="translation" value="${esc(card.translation)}" /></div>${isVerb ? `<div><label>${hasBothAspects ? "Aspect" : "Aspect pair"}</label><input class="${needsReview(card) ? "uncertain" : ""}" data-id="${card.id}" data-field="aspect" value="${esc(hasBothAspects ? "imperfective & perfective · same form" : card.aspect)}" ${hasBothAspects ? "readonly" : ""} /></div><div><label>Verb case cue</label><input data-id="${card.id}" data-field="casePrompt" value="${esc(card.casePrompt ?? "")}" /></div>` : ""}<div class="wide">${exampleField}${exampleControls}${conjugation}</div>`;
   const acceptControl = `<label class="switch card-approve"><input type="checkbox" data-approve="${card.id}" ${card.approved ? "checked" : ""}/><span></span> Accept</label>`;
-  const actions = `${issues.length ? `<button class="card-info-button" type="button" data-card-info="${card.id}" aria-label="Show issue details for ${esc(card.term)}">i</button>` : ""}<button class="preview-card-button" type="button" data-preview="${card.id}" aria-label="Preview ${esc(card.term)} as an Anki card" title="Preview Anki card"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.7"/></svg></button><button class="dismiss" type="button" data-dismiss="${card.id}" aria-label="Dismiss ${esc(card.term)}">Dismiss</button>${card.approved && !isPair ? acceptControl : ""}`;
-  const compact = card.approved && !isPair;
+  const pairFullyAccepted = isPair && primaryApproved(card) && partnerApproved(card);
+  const compact = card.approved && (!isPair || pairFullyAccepted);
+  const pairAcceptControl = `<label class="switch card-approve"><input type="checkbox" data-approve-pair="${card.id}" ${pairFullyAccepted ? "checked" : ""}/><span></span> Accept</label>`;
+  const actions = `${issues.length ? `<button class="card-info-button" type="button" data-card-info="${card.id}" aria-label="Show issue details for ${esc(card.term)}">i</button>` : ""}<button class="preview-card-button" type="button" data-preview="${card.id}" aria-label="Preview ${esc(card.term)} as an Anki card" title="Preview Anki card"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.7"/></svg></button><button class="dismiss" type="button" data-dismiss="${card.id}" aria-label="Dismiss ${esc(card.term)}">Dismiss</button>${compact ? (isPair ? pairAcceptControl : acceptControl) : ""}`;
   return `<article class="card ${compact ? "accepted-card" : ""}" aria-label="${esc(card.term)} card">
     <div class="card-top"><div class="term">${audioControl}<h3>${esc(card.term)}</h3>${copyButton("term", `Copy ${card.term}`)}<span>${isPair ? "verb pair" : esc(partOfSpeechLabel(card))}</span>${hasBothAspects ? `<span class="aspect-both">both aspects</span>` : ""}${gender ? `<span class="gender ${gender.kind}" title="${gender.kind}">${gender.label}</span>` : ""}${hasStress(card.term) ? `<span class="stress">stress marked</span>` : ""}</div><div class="card-actions">${actions}</div></div>
     ${compact ? "" : `${lookupNotice}<div class="card-body ${isPair ? "verb-pair-body" : ""}">${details}</div><div class="card-bottom"><div class="media-actions"><button class="media-action" type="button" data-open-image="${card.id}">Image</button>${card.imageUrl || card.imagePreviewUrl ? `<button class="media-action remove-media" type="button" data-remove-image="${card.id}">Remove image</button>` : ""}<button class="media-action" type="button" data-open-audio="${card.id}">Audio</button></div><span class="source">${isPair ? `${Number(primaryApproved(card)) + Number(partnerApproved(card))} of 2 aspect cards selected` : hasBothAspects ? "Two aspects · 1 Anki card" : isPhraseCard(card) ? `${entryKindLabel(cardKind(card))} card` : "Vocabulary card"}</span>${isPair ? "" : acceptControl}</div>`}
@@ -522,6 +531,14 @@ function bindEvents() {
   document.querySelectorAll<HTMLInputElement>("[data-approve]").forEach((input) => input.addEventListener("change", () => {
     const card = cards.find((item) => item.id === input.dataset.approve);
     if (card) card.approved = input.checked;
+    render();
+  }));
+  document.querySelectorAll<HTMLInputElement>("[data-approve-pair]").forEach((input) => input.addEventListener("change", () => {
+    const card = cards.find((item) => item.id === input.dataset.approvePair);
+    if (!card) return;
+    card.primaryApproved = input.checked;
+    card.aspectApproved = input.checked;
+    card.approved = input.checked;
     render();
   }));
   document.querySelectorAll<HTMLInputElement>("[data-aspect-approve]").forEach((input) => input.addEventListener("change", () => {
