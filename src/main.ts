@@ -127,6 +127,10 @@ const visibleCards = () => filter === "high-confidence"
 const isVerbPair = (card: Card) => card.partOfSpeech.includes("verb") && card.aspect.trim() !== "" && card.aspect !== "—";
 const exportCardCount = () => cards.filter((card) => card.approved).reduce((count, card) => count + (isVerbPair(card) ? 2 : 1), 0);
 const hasStress = (term: string) => term.normalize("NFD").includes("\u0301") || term.includes("ё") || term.includes("Ё");
+const clearLookupPlaceholder = (card: Card) => {
+  if (card.translation === "Looking up OpenRussian…") card.translation = "";
+  if (card.partOfSpeech === "Checking grammar…") card.partOfSpeech = "";
+};
 const nounGender = (card: Card) => card.partOfSpeech.includes("masculine") ? { label: "М", kind: "masculine" } : card.partOfSpeech.includes("feminine") ? { label: "Ж", kind: "feminine" } : card.partOfSpeech.includes("neuter") ? { label: "С", kind: "neuter" } : null;
 const partOfSpeechLabel = (card: Card) => card.partOfSpeech.replace(/\s·\s(masculine|feminine|neuter)/, "");
 const cardIssues = (card: Card) => [card.lookupError, card.audioError, card.imageError].filter((issue): issue is string => Boolean(issue));
@@ -267,6 +271,7 @@ function cardTemplate(card: Card) {
   const hasPlayableAudio = Boolean(card.audioPreviewUrl);
   const audioControl = `<button class="term-audio ${hasPlayableAudio ? "" : "unavailable"}" type="button" data-play-card-audio="${card.id}" aria-label="Play ${esc(card.term)} pronunciation" title="${hasPlayableAudio ? "Play pronunciation" : "Pronunciation unavailable"}" ${hasPlayableAudio ? "" : "disabled"}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 7 8 5-8 5Z"/></svg></button>`;
   const issues = cardIssues(card);
+  const lookupNotice = card.lookupError ? `<p class="card-lookup-error">${esc(card.lookupError)}</p>` : "";
   const copyButton = (field: "term" | "example", label: string) => `<button class="copy-icon-button" type="button" data-copy-card="${card.id}" data-copy-field="${field}" data-copy-tooltip="Copy to clipboard" aria-label="${esc(label)}"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="11" height="11" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></button>`;
   const exampleField = `<label>Example</label><div class="field-row"><input data-id="${card.id}" data-field="example" value="${esc(card.example)}" />${copyButton("example", "Copy example sentence")}</div><small>${esc(card.exampleTranslation)}</small>`;
   const extraExamples = (card.additionalExamples ?? []).map((item, index) => `<div class="extra-example"><div class="extra-example-heading"><label>Example ${index + 2}</label><button class="remove-example" type="button" data-remove-example="${card.id}" data-example-index="${index}" aria-label="Remove example ${index + 2}">−</button></div><div class="field-row"><input data-extra-example="${card.id}" data-example-index="${index}" value="${esc(item.example)}" /><button class="copy-icon-button" type="button" data-copy-extra-example="${card.id}" data-example-index="${index}" data-copy-tooltip="Copy to clipboard" aria-label="Copy example ${index + 2}"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="11" height="11" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></button></div><small>${esc(item.exampleTranslation)}</small></div>`).join("");
@@ -279,7 +284,7 @@ function cardTemplate(card: Card) {
   const actions = `${issues.length ? `<button class="card-info-button" type="button" data-card-info="${card.id}" aria-label="Show issue details for ${esc(card.term)}">i</button>` : ""}<button class="preview-card-button" type="button" data-preview="${card.id}" aria-label="Preview ${esc(card.term)} as an Anki card" title="Preview Anki card"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.7"/></svg></button><button class="dismiss" type="button" data-dismiss="${card.id}" aria-label="Dismiss ${esc(card.term)}">Dismiss</button>${card.approved ? acceptControl : ""}`;
   return `<article class="card ${card.approved ? "accepted-card" : ""}" aria-label="${esc(card.term)} card">
     <div class="card-top"><div class="term">${audioControl}<h3>${esc(card.term)}</h3>${copyButton("term", `Copy ${card.term}`)}<span>${esc(partOfSpeechLabel(card))}</span>${hasBothAspects ? `<span class="aspect-both">both aspects</span>` : ""}${gender ? `<span class="gender ${gender.kind}" title="${gender.kind}">${gender.label}</span>` : ""}${hasStress(card.term) ? `<span class="stress">stress marked</span>` : ""}</div><div class="card-actions">${actions}</div></div>
-    ${card.approved ? "" : `<div class="card-body">${details}</div><div class="card-bottom"><div class="media-actions"><button class="media-action" type="button" data-open-image="${card.id}">Image</button><button class="media-action" type="button" data-open-audio="${card.id}">Audio</button></div><span class="source">${isVerbPair(card) ? "Verb pair · 2 Anki cards" : hasBothAspects ? "Two aspects · 1 Anki card" : isPhraseCard(card) ? `${entryKindLabel(cardKind(card))} card` : "Vocabulary card"}</span>${acceptControl}</div>`}
+    ${card.approved ? "" : `${lookupNotice}<div class="card-body">${details}</div><div class="card-bottom"><div class="media-actions"><button class="media-action" type="button" data-open-image="${card.id}">Image</button><button class="media-action" type="button" data-open-audio="${card.id}">Audio</button></div><span class="source">${isVerbPair(card) ? "Verb pair · 2 Anki cards" : hasBothAspects ? "Two aspects · 1 Anki card" : isPhraseCard(card) ? `${entryKindLabel(cardKind(card))} card` : "Vocabulary card"}</span>${acceptControl}</div>`}
   </article>`;
 }
 
@@ -855,6 +860,7 @@ async function enrichCard(card: Card) {
         card.status = "needs-review";
         card.lookupError = undefined;
       } else {
+        clearLookupPlaceholder(card);
         card.partOfSpeech = "No matching OpenRussian entry";
         card.lookupError = "No matching OpenRussian entry was found for this card.";
         card.status = "needs-review";
@@ -869,6 +875,7 @@ async function enrichCard(card: Card) {
       card.status = "needs-review";
       card.lookupError = undefined;
     } else {
+      clearLookupPlaceholder(card);
       card.lookupError = "OpenRussian could not be reached for this card. Check your connection and try adding the word again.";
       card.partOfSpeech = "Lookup unavailable — review manually";
       card.status = "needs-review";
