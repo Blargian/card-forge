@@ -763,7 +763,7 @@ async function exportDraft() {
 
 async function sendToAnki() {
   const approved = cards.filter((card) => card.approved);
-  if (!approved.length) { toast = "Select at least one card first."; render(); return; }
+  if (!approved.length) { toast = "No cards were accepted. Accept one or more cards before sending to Anki."; render(); return; }
   if (!isTauri) { toast = "Preview mode: launch through Tauri to send cards to Anki."; render(); return; }
   try {
     // A saved card keeps its source URL, while its local playback file is
