@@ -48,6 +48,12 @@ main > *, .workspace, .review-panel, .card-list { min-width: 0; }
 
 /* Accepted cards become a compact, reversible overview. */
 .accepted-card { padding: 11px 17px; }
+.compact-verb-pair { align-items: baseline; display: flex; flex-wrap: wrap; gap: 6px; }
+.compact-verb-pair h3 { font: 600 18px Fraunces, serif; margin: 0; }
+.compact-verb-pair .imperfective, .compact-verb-pair .perfective { font: 9px "DM Mono", monospace; letter-spacing: .04em; }
+.compact-verb-pair .imperfective { color: #b43c43; }
+.compact-verb-pair .perfective { color: #2669b5; }
+.compact-verb-pair .pair-divider { color: #9ba49d; font-size: 14px; }
 .accepted-card .card-top { min-height: 27px; }
 .accepted-card .card-actions { gap: 10px; }
 .accepted-card .card-approve { margin-left: 2px; }
