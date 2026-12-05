@@ -150,7 +150,7 @@ fn enrichment_cache_path(app: &AppHandle, lookup: &str) -> Result<std::path::Pat
         .path()
         .app_cache_dir()
         .map_err(|_| "Could not find Card Forge’s local dictionary cache.".to_string())?
-        .join("dictionary-v2");
+        .join("dictionary-v3");
     std::fs::create_dir_all(&directory)
         .map_err(|_| "Could not create Card Forge’s local dictionary cache.".to_string())?;
     Ok(directory.join(format!("{}.json", cache_key)))
@@ -607,6 +607,12 @@ fn wiktionary_case_prompt(source: &str) -> String {
             cues.push(' ');
         }
     }
+    for fragment in russian.split("{{помета|").skip(1) {
+        if let Some((label, _)) = fragment.split_once("}}") {
+            cues.push_str(label);
+            cues.push(' ');
+        }
+    }
     for fragment in russian.split("|значение=").skip(1) {
         let definition = fragment.split(['|', '}']).next().unwrap_or_default();
         cues.push_str(definition);
@@ -629,11 +635,16 @@ fn wiktionary_case_prompt(source: &str) -> String {
     add_case(&mut cases, "accusative", "кого? что?", has("что") || has("вин"));
     add_case(&mut cases, "instrumental", "кем? чем?", has("кем") || has("чем") || has("твор"));
     add_case(&mut cases, "prepositional", "о ком? о чём?", (has("о") && (has("ком") || has("чём"))) || has("предл"));
-    cases
+    let prompt = cases
         .into_iter()
         .map(|(name, questions)| format!("{} · {}", questions, name))
         .collect::<Vec<_>>()
-        .join("; ")
+        .join("; ");
+    if prompt.is_empty() && (russian.contains("непереход") || russian.contains("неперех")) {
+        "— · intransitive".to_owned()
+    } else {
+        prompt
+    }
 }
 
 async fn wiktionary_government(lookup: &str) -> String {
@@ -1807,12 +1818,16 @@ mod tests {
 
     #[test]
     fn reads_wiktionary_government_per_entry() {
-        let source = "== {{-ru-}} ==\n|значение=чему.; причинять ущерб\n";
+        let source = "== {{-ru-}} ==\n# {{помета|чему.}}; причинять ущерб\n";
         assert_eq!(wiktionary_case_prompt(source), "кому? чему? · dative");
         let source = "== {{-ru-}} ==\n{{упр|на|кого (что)|против|кого (чего)}}";
         assert_eq!(
             wiktionary_case_prompt(source),
             "кого? чего? · genitive; кого? что? · accusative"
+        );
+        assert_eq!(
+            wiktionary_case_prompt("== {{-ru-}} ==\nГлагол, непереходный, несовершенный вид"),
+            "— · intransitive"
         );
     }
 
