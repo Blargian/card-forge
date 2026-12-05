@@ -542,20 +542,29 @@ fn part_of_speech(word: &Value) -> String {
 }
 
 fn case_prompt(info: &str) -> String {
-    let lower = info.to_lowercase();
+    // OpenRussian uses both prose ("with the dative case") and concise
+    // dictionary notation ("+ dat."). Treat the latter as first-class data:
+    // it is how verbs such as вредить record their government.
+    let normalized = info
+        .to_lowercase()
+        .replace(['.', ',', ';', ':', '(', ')', '[', ']'], " ");
     let cases = [
-        ("accusative", "кого? что?"),
-        ("dative", "кому? чему?"),
-        ("genitive", "кого? чего?"),
-        ("instrumental", "кем? чем?"),
-        ("prepositional", "о ком? о чём?"),
+        ("accusative", &["accusative", "acc"] as &[&str], "кого? что?"),
+        ("dative", &["dative", "dat"], "кому? чему?"),
+        ("genitive", &["genitive", "gen"], "кого? чего?"),
+        ("instrumental", &["instrumental", "instr"], "кем? чем?"),
+        ("prepositional", &["prepositional", "prep"], "о ком? о чём?"),
     ];
-    for (case_name, questions) in cases {
-        if lower.contains(case_name) {
+    for (case_name, aliases, questions) in cases {
+        if aliases.iter().any(|alias| {
+            normalized
+                .split_whitespace()
+                .any(|token| token.trim_matches('+') == *alias)
+        }) {
             return format!("{} · {}", questions, case_name);
         }
     }
-    if lower.contains("direct object") {
+    if normalized.contains("direct object") {
         return "кого? что? · accusative".to_owned();
     }
     String::new()
@@ -1711,6 +1720,16 @@ mod tests {
         assert_eq!(conjugation.future[0], "пога́шу");
         assert_eq!(conjugation.imperatives[1], "погаси́те");
         assert_eq!(conjugation.pasts[3], "погаси́ли");
+    }
+
+    #[test]
+    fn reads_compact_openrussian_case_notation() {
+        assert_eq!(case_prompt("+ dat."), "кому? чему? · dative");
+        assert_eq!(case_prompt("+ acc."), "кого? что? · accusative");
+        assert_eq!(
+            case_prompt("with the instrumental case"),
+            "кем? чем? · instrumental"
+        );
     }
 
     #[test]
