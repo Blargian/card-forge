@@ -150,7 +150,7 @@ fn enrichment_cache_path(app: &AppHandle, lookup: &str) -> Result<std::path::Pat
         .path()
         .app_cache_dir()
         .map_err(|_| "Could not find Card Forge’s local dictionary cache.".to_string())?
-        .join("dictionary-v3");
+        .join("dictionary-v4");
     std::fs::create_dir_all(&directory)
         .map_err(|_| "Could not create Card Forge’s local dictionary cache.".to_string())?;
     Ok(directory.join(format!("{}.json", cache_key)))
@@ -640,7 +640,11 @@ fn wiktionary_case_prompt(source: &str) -> String {
         .map(|(name, questions)| format!("{} · {}", questions, name))
         .collect::<Vec<_>>()
         .join("; ");
-    if prompt.is_empty() && (russian.contains("непереход") || russian.contains("неперех")) {
+    if prompt.is_empty()
+        && (russian.contains("непереход")
+            || russian.contains("неперех")
+            || russian.contains("|НП=1"))
+    {
         "— · intransitive".to_owned()
     } else {
         prompt
@@ -1826,7 +1830,7 @@ mod tests {
             "кого? чего? · genitive; кого? что? · accusative"
         );
         assert_eq!(
-            wiktionary_case_prompt("== {{-ru-}} ==\nГлагол, непереходный, несовершенный вид"),
+            wiktionary_case_prompt("== {{-ru-}} ==\n{{гл ru 1a\n|НП=1\n}}"),
             "— · intransitive"
         );
     }
