@@ -150,7 +150,7 @@ fn enrichment_cache_path(app: &AppHandle, lookup: &str) -> Result<std::path::Pat
         .path()
         .app_cache_dir()
         .map_err(|_| "Could not find Card Forge’s local dictionary cache.".to_string())?
-        .join("dictionary-v4");
+        .join("dictionary-v5");
     std::fs::create_dir_all(&directory)
         .map_err(|_| "Could not create Card Forge’s local dictionary cache.".to_string())?;
     Ok(directory.join(format!("{}.json", cache_key)))
@@ -597,7 +597,9 @@ fn wiktionary_case_prompt(source: &str) -> String {
         .split("{{-ru-}}")
         .nth(1)
         .unwrap_or(source)
-        .split("\n==")
+        // Only a new top-level language section ends the Russian entry. A
+        // `===` morphology or meaning subsection remains part of it.
+        .split("\n= {{")
         .next()
         .unwrap_or(source);
     let mut cues = String::new();
@@ -1830,7 +1832,7 @@ mod tests {
             "кого? чего? · genitive; кого? что? · accusative"
         );
         assert_eq!(
-            wiktionary_case_prompt("== {{-ru-}} ==\n{{гл ru 1a\n|НП=1\n}}"),
+            wiktionary_case_prompt("= {{-ru-}} =\n\n=== Морфология ===\n{{гл ru 1a\n|НП=1\n}}"),
             "— · intransitive"
         );
     }
